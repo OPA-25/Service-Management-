@@ -2,7 +2,6 @@ package com.servicemanagement.config;
 
 import com.servicemanagement.security.ApiTokenAuthFilter;
 import com.servicemanagement.security.JwtAuthFilter;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,11 +23,15 @@ import java.util.List;
 
 @Configuration
 @EnableWebSecurity
-@RequiredArgsConstructor
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
     private final ApiTokenAuthFilter apiTokenAuthFilter;
+
+    public SecurityConfig(JwtAuthFilter jwtAuthFilter, ApiTokenAuthFilter apiTokenAuthFilter) {
+        this.jwtAuthFilter = jwtAuthFilter;
+        this.apiTokenAuthFilter = apiTokenAuthFilter;
+    }
 
     @Value("${app.cors.allowed-origins}")
     private String allowedOrigins;

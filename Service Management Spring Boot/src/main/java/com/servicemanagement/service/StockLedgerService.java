@@ -2,7 +2,6 @@ package com.servicemanagement.service;
 
 import com.servicemanagement.common.ApiException;
 import com.servicemanagement.common.NumberSeriesService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,11 +12,15 @@ import java.time.LocalDate;
 import java.util.*;
 
 @Service
-@RequiredArgsConstructor
 public class StockLedgerService {
 
     private final JdbcTemplate jdbc;
     private final NumberSeriesService numberSeriesService;
+
+    public StockLedgerService(JdbcTemplate jdbc, NumberSeriesService numberSeriesService) {
+        this.jdbc = jdbc;
+        this.numberSeriesService = numberSeriesService;
+    }
 
     public BigDecimal currentNewQty(Long itemId) {
         BigDecimal q = jdbc.queryForObject(

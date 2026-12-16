@@ -7,7 +7,6 @@ import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
 import com.servicemanagement.service.StockLedgerService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -27,7 +26,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminMachineWorkOrderController {
 
     private final JdbcTemplate jdbc;
@@ -36,6 +34,15 @@ public class AdminMachineWorkOrderController {
     private final NumberSeriesService numberSeriesService;
     private final StockLedgerService stockLedgerService;
     private final ExportService exportService;
+
+    public AdminMachineWorkOrderController(JdbcTemplate jdbc, PermissionService permissionService, AuditLogService auditLogService, NumberSeriesService numberSeriesService, StockLedgerService stockLedgerService, ExportService exportService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
+        this.numberSeriesService = numberSeriesService;
+        this.stockLedgerService = stockLedgerService;
+        this.exportService = exportService;
+    }
 
     @GetMapping("/machine-work-orders/lookups")
     public Map<String, Object> mwoLookups() {

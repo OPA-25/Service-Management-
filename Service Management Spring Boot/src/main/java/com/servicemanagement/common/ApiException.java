@@ -1,14 +1,20 @@
 package com.servicemanagement.common;
 
-import lombok.Getter;
 import org.springframework.http.HttpStatus;
 
 import java.util.Map;
 
-@Getter
 public class ApiException extends RuntimeException {
     private final HttpStatus status;
     private final Map<String, String> errors;
+
+    public HttpStatus getStatus() {
+        return status;
+    }
+
+    public Map<String, String> getErrors() {
+        return errors;
+    }
 
     public ApiException(HttpStatus status, String message) {
         super(message);

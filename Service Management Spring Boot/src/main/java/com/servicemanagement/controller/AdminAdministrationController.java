@@ -6,7 +6,6 @@ import com.servicemanagement.common.ExportService;
 import com.servicemanagement.common.FileStorageService;
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -23,7 +22,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminAdministrationController {
 
     private final JdbcTemplate jdbc;
@@ -32,6 +30,15 @@ public class AdminAdministrationController {
     private final AuditLogService auditLogService;
     private final FileStorageService fileStorageService;
     private final ExportService exportService;
+
+    public AdminAdministrationController(JdbcTemplate jdbc, PermissionService permissionService, PasswordEncoder passwordEncoder, AuditLogService auditLogService, FileStorageService fileStorageService, ExportService exportService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.passwordEncoder = passwordEncoder;
+        this.auditLogService = auditLogService;
+        this.fileStorageService = fileStorageService;
+        this.exportService = exportService;
+    }
 
     // ===================== USERS =====================
 

@@ -4,7 +4,6 @@ import com.servicemanagement.common.ApiException;
 import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -22,13 +21,19 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
-@RequiredArgsConstructor
 public class JobCardDomainService {
 
     private final JdbcTemplate jdbc;
     private final StockLedgerService stockLedgerService;
     private final NumberSeriesService numberSeriesService;
     private final PermissionService permissionService;
+
+    public JobCardDomainService(JdbcTemplate jdbc, StockLedgerService stockLedgerService, NumberSeriesService numberSeriesService, PermissionService permissionService) {
+        this.jdbc = jdbc;
+        this.stockLedgerService = stockLedgerService;
+        this.numberSeriesService = numberSeriesService;
+        this.permissionService = permissionService;
+    }
 
     public Map<String, Object> loadFullJobCard(Long id) {
         Map<String, Object> jc = jdbc.queryForList("SELECT * FROM job_cards WHERE id = ?", id)

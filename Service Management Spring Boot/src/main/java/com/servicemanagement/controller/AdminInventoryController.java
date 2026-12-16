@@ -6,7 +6,6 @@ import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
 import com.servicemanagement.service.StockLedgerService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -22,7 +21,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminInventoryController {
 
     private final JdbcTemplate jdbc;
@@ -30,6 +28,14 @@ public class AdminInventoryController {
     private final StockLedgerService stockLedgerService;
     private final NumberSeriesService numberSeriesService;
     private final ExportService exportService;
+
+    public AdminInventoryController(JdbcTemplate jdbc, PermissionService permissionService, StockLedgerService stockLedgerService, NumberSeriesService numberSeriesService, ExportService exportService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.stockLedgerService = stockLedgerService;
+        this.numberSeriesService = numberSeriesService;
+        this.exportService = exportService;
+    }
 
     // ===================== CURRENT STOCK & STOCK MANAGE =====================
 

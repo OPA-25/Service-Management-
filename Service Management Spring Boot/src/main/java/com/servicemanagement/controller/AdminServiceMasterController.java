@@ -5,7 +5,6 @@ import com.servicemanagement.common.AuditLogService;
 import com.servicemanagement.common.ExportService;
 import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -24,7 +23,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminServiceMasterController {
 
     private final JdbcTemplate jdbc;
@@ -33,6 +31,15 @@ public class AdminServiceMasterController {
     private final ExportService exportService;
     private final NumberSeriesService numberSeriesService;
     private final PasswordEncoder passwordEncoder;
+
+    public AdminServiceMasterController(JdbcTemplate jdbc, PermissionService permissionService, AuditLogService auditLogService, ExportService exportService, NumberSeriesService numberSeriesService, PasswordEncoder passwordEncoder) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
+        this.exportService = exportService;
+        this.numberSeriesService = numberSeriesService;
+        this.passwordEncoder = passwordEncoder;
+    }
 
     // ===================== MECHANIC SKILL MASTER =====================
 

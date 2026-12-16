@@ -4,19 +4,23 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Service
-@RequiredArgsConstructor
 public class AuditLogService {
 
     private final JdbcTemplate jdbc;
     private final PermissionService permissionService;
     private final ObjectMapper objectMapper;
+
+    public AuditLogService(JdbcTemplate jdbc, PermissionService permissionService, ObjectMapper objectMapper) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.objectMapper = objectMapper;
+    }
 
     public void log(String modelType, Long modelId, String event, String summary, Object oldValues, Object newValues) {
         try {

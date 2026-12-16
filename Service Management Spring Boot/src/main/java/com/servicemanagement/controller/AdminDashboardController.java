@@ -2,7 +2,6 @@ package com.servicemanagement.controller;
 
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,11 +17,15 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminDashboardController {
 
     private final JdbcTemplate jdbc;
     private final PermissionService permissionService;
+
+    public AdminDashboardController(JdbcTemplate jdbc, PermissionService permissionService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+    }
 
     private static final List<DateTimeFormatter> TEXT_DATE_FORMATS = List.of(
             DateTimeFormatter.ofPattern("dd-MMM-yy h:mm a", Locale.ENGLISH),

@@ -1,6 +1,5 @@
 package com.servicemanagement.security;
 
-import lombok.Getter;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -9,7 +8,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 
-@Getter
 public class AdminUserDetails implements UserDetails {
     private final Long id;
     private final String name;
@@ -44,6 +42,19 @@ public class AdminUserDetails implements UserDetails {
         }
         this.authorities = auths;
     }
+
+    public Long getId() { return id; }
+    public String getName() { return name; }
+    public String getEmail() { return email; }
+    @Override
+    public String getPassword() { return password; }
+    public String getStatus() { return status; }
+    public String getUserType() { return userType; }
+    public Long getFleetOwnerId() { return fleetOwnerId; }
+    public Set<String> getRoles() { return roles; }
+    public Set<String> getPermissions() { return permissions; }
+    @Override
+    public Collection<? extends GrantedAuthority> getAuthorities() { return authorities; }
 
     public boolean isAdmin() {
         return roles.contains("Admin");

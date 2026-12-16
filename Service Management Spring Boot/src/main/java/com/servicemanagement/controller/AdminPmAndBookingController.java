@@ -4,7 +4,6 @@ import com.servicemanagement.common.ApiException;
 import com.servicemanagement.common.AuditLogService;
 import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -19,13 +18,19 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminPmAndBookingController {
 
     private final JdbcTemplate jdbc;
     private final PermissionService permissionService;
     private final AuditLogService auditLogService;
     private final NumberSeriesService numberSeriesService;
+
+    public AdminPmAndBookingController(JdbcTemplate jdbc, PermissionService permissionService, AuditLogService auditLogService, NumberSeriesService numberSeriesService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
+        this.numberSeriesService = numberSeriesService;
+    }
 
     // ===================== PM SCHEDULER =====================
 

@@ -1,6 +1,5 @@
 package com.servicemanagement.security;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -12,10 +11,13 @@ import java.util.Map;
 import java.util.Set;
 
 @Service
-@RequiredArgsConstructor
 public class PermissionService {
 
     private final JdbcTemplate jdbc;
+
+    public PermissionService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
 
     public AdminUserDetails loadAdminUserById(Long userId) {
         List<Map<String, Object>> rows = jdbc.queryForList(

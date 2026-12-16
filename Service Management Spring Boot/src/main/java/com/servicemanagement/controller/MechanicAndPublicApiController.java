@@ -5,7 +5,6 @@ import com.servicemanagement.common.FileStorageService;
 import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.ApiTokenAuthFilter;
 import com.servicemanagement.service.JobCardDomainService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,7 +18,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api")
-@RequiredArgsConstructor
 public class MechanicAndPublicApiController {
 
     private final JdbcTemplate jdbc;
@@ -27,6 +25,14 @@ public class MechanicAndPublicApiController {
     private final JobCardDomainService jobCardService;
     private final FileStorageService fileStorageService;
     private final NumberSeriesService numberSeriesService;
+
+    public MechanicAndPublicApiController(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, JobCardDomainService jobCardService, FileStorageService fileStorageService, NumberSeriesService numberSeriesService) {
+        this.jdbc = jdbc;
+        this.passwordEncoder = passwordEncoder;
+        this.jobCardService = jobCardService;
+        this.fileStorageService = fileStorageService;
+        this.numberSeriesService = numberSeriesService;
+    }
 
     // ===================== NORMAL API (/api/login, /api/logout, /api/profile, /api/vehicles) =====================
 

@@ -4,7 +4,6 @@ import com.servicemanagement.common.ApiException;
 import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.JwtService;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
@@ -15,13 +14,19 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminAuthController {
 
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final PermissionService permissionService;
+
+    public AdminAuthController(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, JwtService jwtService, PermissionService permissionService) {
+        this.jdbc = jdbc;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.permissionService = permissionService;
+    }
 
     @GetMapping("/branding")
     public Map<String, Object> branding() {

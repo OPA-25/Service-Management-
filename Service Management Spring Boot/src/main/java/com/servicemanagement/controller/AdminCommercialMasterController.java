@@ -5,7 +5,6 @@ import com.servicemanagement.common.AuditLogService;
 import com.servicemanagement.common.ExportService;
 import com.servicemanagement.common.NumberSeriesService;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -20,7 +19,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminCommercialMasterController {
 
     private final JdbcTemplate jdbc;
@@ -28,6 +26,14 @@ public class AdminCommercialMasterController {
     private final AuditLogService auditLogService;
     private final ExportService exportService;
     private final NumberSeriesService numberSeriesService;
+
+    public AdminCommercialMasterController(JdbcTemplate jdbc, PermissionService permissionService, AuditLogService auditLogService, ExportService exportService, NumberSeriesService numberSeriesService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
+        this.exportService = exportService;
+        this.numberSeriesService = numberSeriesService;
+    }
 
     // ===================== MAKE MASTER =====================
 

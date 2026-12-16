@@ -4,7 +4,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -20,10 +19,13 @@ import java.util.List;
 import java.util.Map;
 
 @Component
-@RequiredArgsConstructor
 public class ApiTokenAuthFilter extends OncePerRequestFilter {
 
     private final JdbcTemplate jdbc;
+
+    public ApiTokenAuthFilter(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {

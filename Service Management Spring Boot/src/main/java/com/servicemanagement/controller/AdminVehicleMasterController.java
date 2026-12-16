@@ -5,7 +5,6 @@ import com.servicemanagement.common.AuditLogService;
 import com.servicemanagement.common.ExportService;
 import com.servicemanagement.common.FileStorageService;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -20,7 +19,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminVehicleMasterController {
 
     private final JdbcTemplate jdbc;
@@ -28,6 +26,14 @@ public class AdminVehicleMasterController {
     private final AuditLogService auditLogService;
     private final ExportService exportService;
     private final FileStorageService fileStorageService;
+
+    public AdminVehicleMasterController(JdbcTemplate jdbc, PermissionService permissionService, AuditLogService auditLogService, ExportService exportService, FileStorageService fileStorageService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
+        this.exportService = exportService;
+        this.fileStorageService = fileStorageService;
+    }
 
     // ===================== CONNECTED VEHICLES =====================
 

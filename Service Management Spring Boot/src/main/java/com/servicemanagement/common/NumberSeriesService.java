@@ -1,16 +1,18 @@
 package com.servicemanagement.common;
 
-import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 
 @Service
-@RequiredArgsConstructor
 public class NumberSeriesService {
 
     private final JdbcTemplate jdbc;
+
+    public NumberSeriesService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
 
     public static String financialYearCode(LocalDate date) {
         LocalDate d = date != null ? date : LocalDate.now();

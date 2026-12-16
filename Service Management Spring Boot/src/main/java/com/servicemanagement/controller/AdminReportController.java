@@ -2,7 +2,6 @@ package com.servicemanagement.controller;
 
 import com.servicemanagement.common.ExportService;
 import com.servicemanagement.security.PermissionService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -13,12 +12,17 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin/reports")
-@RequiredArgsConstructor
 public class AdminReportController {
 
     private final JdbcTemplate jdbc;
     private final PermissionService permissionService;
     private final ExportService exportService;
+
+    public AdminReportController(JdbcTemplate jdbc, PermissionService permissionService, ExportService exportService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.exportService = exportService;
+    }
 
     @GetMapping("/vehicle-service")
     public Map<String, Object> vehicleServiceReport(@RequestParam(required = false) String truck_no,

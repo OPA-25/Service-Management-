@@ -9,7 +9,6 @@ import com.servicemanagement.security.AdminUserDetails;
 import com.servicemanagement.security.PermissionService;
 import com.servicemanagement.service.JobCardDomainService;
 import com.servicemanagement.service.StockLedgerService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -28,7 +27,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
-@RequiredArgsConstructor
 public class AdminJobCardController {
 
     private final JdbcTemplate jdbc;
@@ -39,6 +37,17 @@ public class AdminJobCardController {
     private final ExportService exportService;
     private final JobCardDomainService jobCardService;
     private final StockLedgerService stockLedgerService;
+
+    public AdminJobCardController(JdbcTemplate jdbc, PermissionService permissionService, AuditLogService auditLogService, NumberSeriesService numberSeriesService, FileStorageService fileStorageService, ExportService exportService, JobCardDomainService jobCardService, StockLedgerService stockLedgerService) {
+        this.jdbc = jdbc;
+        this.permissionService = permissionService;
+        this.auditLogService = auditLogService;
+        this.numberSeriesService = numberSeriesService;
+        this.fileStorageService = fileStorageService;
+        this.exportService = exportService;
+        this.jobCardService = jobCardService;
+        this.stockLedgerService = stockLedgerService;
+    }
 
     @GetMapping("/job-cards/lookups")
     public Map<String, Object> jobCardLookups() {
