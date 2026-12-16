@@ -8,6 +8,7 @@ export default function DataTable({
   extraActions,
   loading = false,
   initialPageSize = 10,
+  rowClassName,
 }) {
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(initialPageSize);
@@ -93,7 +94,7 @@ export default function DataTable({
               </tr>
             ) : (
               pageRows.map((row, rIdx) => (
-                <tr key={row.id ?? rIdx}>
+                <tr key={row.id ?? rIdx} className={rowClassName ? rowClassName(row) : ''}>
                   <td className="text-muted">{(safePage - 1) * pageSize + rIdx + 1}</td>
                   {columns.map((col, cIdx) => (
                     <td key={cIdx}>

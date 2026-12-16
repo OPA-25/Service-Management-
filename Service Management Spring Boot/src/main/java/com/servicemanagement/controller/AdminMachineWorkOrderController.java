@@ -52,11 +52,19 @@ public class AdminMachineWorkOrderController {
         for (Map<String, Object> it : items) {
             it.put("in_stock", stockMap.getOrDefault(((Number) it.get("id")).longValue(), BigDecimal.ZERO));
         }
+        Map<Long, BigDecimal> taskCosts = new HashMap<>();
+        for (Map<String, Object> tc : jdbc.queryForList("SELECT labour_task_master_id, cost FROM cost_masters WHERE labour_task_master_id IS NOT NULL")) {
+            if (tc.get("cost") != null) {
+                taskCosts.put(((Number) tc.get("labour_task_master_id")).longValue(), dec(tc.get("cost"), BigDecimal.ZERO));
+            }
+        }
         return Map.of(
                 "machines", jdbc.queryForList("SELECT * FROM workshop_machines ORDER BY asset_code"),
-                "vendors", jdbc.queryForList("SELECT id, vendor_name FROM vendor_masters WHERE status='active' ORDER BY vendor_name"),
+                "vendors", jdbc.queryForList("SELECT id, vendor_id, vendor_name FROM vendor_masters WHERE status='active' ORDER BY vendor_name"),
                 "mechanics", jdbc.queryForList("SELECT id, mechanic_id, name, primary_skill FROM mechanic_masters WHERE status='active' ORDER BY name"),
                 "labourTasks", jdbc.queryForList("SELECT * FROM labour_task_masters WHERE status='active' AND task_type='machine_maintenance' AND deleted_at IS NULL ORDER BY labour_code"),
+                "taskCosts", taskCosts,
+                "conditions", jdbc.queryForList("SELECT id, name FROM workshop_machine_conditions WHERE status='active' ORDER BY id"),
                 "items", items
         );
     }
@@ -95,19 +103,64 @@ public class AdminMachineWorkOrderController {
     }
 
     @GetMapping("/machine-work-orders-reports")
-    public Map<String, Object> mwoReports() {
+    public Map<String, Object> mwoReports(@RequestParam(required = false) Long workshop_machine_id,
+                                          @RequestParam(required = false) String from_date,
+                                          @RequestParam(required = false) String to_date,
+                                          @RequestParam(required = false) String status,
+                                          @RequestParam(required = false) String maintenance_type) {
         permissionService.require("MachineWorkOrder-index");
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM machine_work_orders ORDER BY id DESC");
-        BigDecimal totalCost = BigDecimal.ZERO;
-        long completed = 0;
-        long open = 0;
-        for (Map<String, Object> r : rows) {
-            totalCost = totalCost.add(dec(r.get("total_cost"), BigDecimal.ZERO));
-            String st = Objects.toString(r.get("status"), "");
-            if ("Completed".equalsIgnoreCase(st) || "Closed with Condition".equalsIgnoreCase(st)) completed++;
-            else if (!"Cancelled".equalsIgnoreCase(st)) open++;
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> params = new ArrayList<>();
+        if (workshop_machine_id != null) { where.append(" AND workshop_machine_id = ?"); params.add(workshop_machine_id); }
+        if (from_date != null && !from_date.isBlank()) { where.append(" AND DATE(scheduled_date) >= ?"); params.add(from_date.trim()); }
+        if (to_date != null && !to_date.isBlank()) { where.append(" AND DATE(scheduled_date) <= ?"); params.add(to_date.trim()); }
+        if (status != null && !status.isBlank()) { where.append(" AND status = ?"); params.add(status.trim()); }
+        if (maintenance_type != null && !maintenance_type.isBlank()) { where.append(" AND maintenance_type = ?"); params.add(maintenance_type.trim()); }
+
+        List<Map<String, Object>> orders = jdbc.queryForList("SELECT * FROM machine_work_orders" + where + " ORDER BY id DESC", params.toArray());
+        List<Map<String, Object>> costPerMachine = jdbc.queryForList(
+                "SELECT workshop_machine_id, MAX(asset_code) AS asset_code, MAX(machine_tool) AS machine_tool, MAX(category) AS category, " +
+                        "COUNT(*) AS orders_count, COALESCE(SUM(labour_cost),0) AS total_labour, COALESCE(SUM(parts_cost),0) AS total_parts, " +
+                        "COALESCE(SUM(vendor_cost),0) AS total_vendor, COALESCE(SUM(other_cost),0) AS total_other, COALESCE(SUM(total_cost),0) AS grand_total_cost, " +
+                        "COALESCE(SUM(downtime_minutes),0) AS total_downtime FROM machine_work_orders" + where + " GROUP BY workshop_machine_id ORDER BY grand_total_cost DESC",
+                params.toArray()
+        );
+        List<Map<String, Object>> partsSummary = jdbc.queryForList(
+                "SELECT p.item_name, MAX(p.oem_part_no) AS oem_part_no, MAX(p.uom) AS uom, COUNT(*) AS usage_count, " +
+                        "COALESCE(SUM(p.qty),0) AS total_qty, COALESCE(AVG(p.rate),0) AS avg_rate, COALESCE(SUM(p.amount),0) AS total_amount " +
+                        "FROM machine_work_order_parts p JOIN machine_work_orders mwo ON mwo.id = p.machine_work_order_id " +
+                        "WHERE p.status='Issued'" + where.toString().replace(" WHERE 1=1", "").replace("workshop_machine_id", "mwo.workshop_machine_id").replace("scheduled_date", "mwo.scheduled_date").replace("status", "mwo.status").replace("maintenance_type", "mwo.maintenance_type") +
+                        " GROUP BY p.item_name ORDER BY total_amount DESC",
+                params.toArray()
+        );
+        List<Map<String, Object>> downtimeReport = jdbc.queryForList(
+                "SELECT workshop_machine_id, MAX(asset_code) AS asset_code, MAX(machine_tool) AS machine_tool, maintenance_type, " +
+                        "COUNT(*) AS total_runs, COALESCE(SUM(downtime_minutes),0) AS total_downtime_mins, COALESCE(AVG(downtime_minutes),0) AS avg_downtime_mins " +
+                        "FROM machine_work_orders" + where + " GROUP BY workshop_machine_id, maintenance_type ORDER BY total_downtime_mins DESC",
+                params.toArray()
+        );
+
+        BigDecimal totalCost = BigDecimal.ZERO, sumLabour = BigDecimal.ZERO, sumParts = BigDecimal.ZERO, sumVendor = BigDecimal.ZERO, sumOther = BigDecimal.ZERO;
+        long sumDowntime = 0;
+        for (Map<String, Object> c : costPerMachine) {
+            totalCost = totalCost.add(dec(c.get("grand_total_cost"), BigDecimal.ZERO));
+            sumLabour = sumLabour.add(dec(c.get("total_labour"), BigDecimal.ZERO));
+            sumParts = sumParts.add(dec(c.get("total_parts"), BigDecimal.ZERO));
+            sumVendor = sumVendor.add(dec(c.get("total_vendor"), BigDecimal.ZERO));
+            sumOther = sumOther.add(dec(c.get("total_other"), BigDecimal.ZERO));
+            sumDowntime += c.get("total_downtime") instanceof Number n ? n.longValue() : 0;
         }
-        return Map.of("data", rows, "summary", Map.of("total", rows.size(), "completed", completed, "open", open, "total_cost", totalCost));
+        return Map.of(
+                "data", orders,
+                "costPerMachine", costPerMachine,
+                "partsSummary", partsSummary,
+                "downtimeReport", downtimeReport,
+                "machines", jdbc.queryForList("SELECT id, asset_code, machine_tool FROM workshop_machines ORDER BY asset_code"),
+                "summary", Map.of(
+                        "total", orders.size(), "total_cost", totalCost, "total_labour", sumLabour,
+                        "total_parts", sumParts, "total_vendor", sumVendor, "total_other", sumOther, "total_downtime", sumDowntime
+                )
+        );
     }
 
     @GetMapping("/machine-work-orders-reports/export")
@@ -210,6 +263,12 @@ public class AdminMachineWorkOrderController {
     @PostMapping("/machine-work-orders/{id}/send-to-qc")
     @Transactional
     public Map<String, Object> sendToQcMwo(@PathVariable Long id) {
+        Integer qcCnt = jdbc.queryForObject("SELECT COUNT(*) FROM machine_work_order_qc WHERE machine_work_order_id = ?", Integer.class, id);
+        if (qcCnt == null || qcCnt == 0) {
+            for (String cp : List.of("Machine guards and safety interlocks checked", "Trial run vibration & noise normal", "Work area cleaned & tools returned", "Calibration / alignment verified")) {
+                jdbc.update("INSERT INTO machine_work_order_qc (machine_work_order_id, check_point, status, created_at, updated_at) VALUES (?, ?, '', NOW(), NOW())", id, cp);
+            }
+        }
         return transitionMwoStatus(id, "QC Pending", "Sent to Quality Check", false);
     }
 
@@ -239,9 +298,31 @@ public class AdminMachineWorkOrderController {
     public Map<String, Object> completeVendorMwo(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> body) {
         permissionService.requireAny("MachineWorkOrder-edit", "MachineWorkOrder-action");
         Map<String, Object> mwo = loadFullMwo(id);
-        jdbc.update("UPDATE machine_work_orders SET status='Completed', vendor_completed_at=NOW(), ended_at=NOW(), vendor_completion_remark=?, vendor_cost=COALESCE(?, vendor_cost), updated_at=NOW() WHERE id=?",
-                body != null ? str(body.get("vendor_completion_remark")) : "", body != null && body.get("vendor_cost") != null ? dec(body.get("vendor_cost"), BigDecimal.ZERO) : null, id);
-        jdbc.update("UPDATE workshop_machines SET `condition`='Running', maintenance_status='OK', last_maintenance=CURDATE(), updated_at=NOW() WHERE id=?",
+        BigDecimal totalVendorCost = BigDecimal.ZERO;
+        if (body != null && body.get("task_items") instanceof List<?> taskItems) {
+            for (Object o : taskItems) {
+                if (o instanceof Map<?, ?> tm && !str(tm.get("task_name")).isEmpty()) {
+                    BigDecimal amt = dec(tm.get("amount"), BigDecimal.ZERO);
+                    totalVendorCost = totalVendorCost.add(amt);
+                    jdbc.update("INSERT INTO machine_work_order_tasks (machine_work_order_id, task_name, labour_cost, status, created_at, updated_at) VALUES (?, ?, ?, 'Completed', NOW(), NOW())",
+                            id, str(tm.get("task_name")), amt);
+                }
+            }
+        }
+        if (body != null && body.get("part_items") instanceof List<?> partItems) {
+            for (Object o : partItems) {
+                if (o instanceof Map<?, ?> pm && !str(pm.get("part_name")).isEmpty()) {
+                    BigDecimal amt = dec(pm.get("amount"), BigDecimal.ZERO);
+                    totalVendorCost = totalVendorCost.add(amt);
+                    jdbc.update("INSERT INTO machine_work_order_parts (machine_work_order_id, item_name, qty, rate, amount, status, created_at, updated_at) VALUES (?, ?, 1, ?, ?, 'Issued', NOW(), NOW())",
+                            id, str(pm.get("part_name")), amt, amt);
+                }
+            }
+        }
+        BigDecimal explicitVendor = (body != null && body.get("vendor_cost") != null) ? dec(body.get("vendor_cost"), totalVendorCost) : totalVendorCost;
+        jdbc.update("UPDATE machine_work_orders SET status='Completed', vendor_completed_at=NOW(), ended_at=NOW(), vendor_completion_remark=?, vendor_cost=?, updated_at=NOW() WHERE id=?",
+                body != null ? str(body.get("vendor_completion_remark")) : "", explicitVendor, id);
+        jdbc.update("UPDATE workshop_machines SET `condition`='Running', maintenance_status='OK', last_maintenance=CURDATE(), next_due=DATE_ADD(CURDATE(), INTERVAL COALESCE(frequency_days, 90) DAY), updated_at=NOW() WHERE id=?",
                 mwo.get("workshop_machine_id"));
         recalculateMwoCosts(id);
         logTimeline(id, "Vendor Maintenance Completed", "Completed");
@@ -458,11 +539,23 @@ public class AdminMachineWorkOrderController {
     public Map<String, Object> updateMwoQc(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         permissionService.require("MachineWorkOrder-edit");
         AdminUserDetails user = permissionService.currentUser();
-        jdbc.update(
-                "INSERT INTO machine_work_order_qc (machine_work_order_id, check_point, status, remarks, marked_by, marked_by_name, marked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())",
-                id, reqStr(body, "check_point", "Check point is required."), str(body.getOrDefault("status", "Pass")),
-                str(body.get("remarks")), user != null ? user.getId() : null, user != null ? user.getName() : "Admin"
-        );
+        Long uid = user != null ? user.getId() : null;
+        String uname = user != null ? user.getName() : "Admin";
+        if (body.get("items") instanceof List<?> items) {
+            for (Object obj : items) {
+                if (obj instanceof Map<?, ?> m) {
+                    Long qid = Long.parseLong(String.valueOf(m.get("id")));
+                    jdbc.update("UPDATE machine_work_order_qc SET status=?, remarks=?, marked_by=?, marked_by_name=?, marked_at=NOW(), updated_at=NOW() WHERE id=? AND machine_work_order_id=?",
+                            str(m.get("status")), str(m.get("remarks")), uid, uname, qid, id);
+                }
+            }
+        } else {
+            jdbc.update(
+                    "INSERT INTO machine_work_order_qc (machine_work_order_id, check_point, status, remarks, marked_by, marked_by_name, marked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())",
+                    id, reqStr(body, "check_point", "Check point is required."), str(body.getOrDefault("status", "ok")),
+                    str(body.get("remarks")), uid, uname
+            );
+        }
         return loadFullMwo(id);
     }
 
@@ -513,7 +606,13 @@ public class AdminMachineWorkOrderController {
                 "SELECT mwo.*, vm.vendor_name FROM machine_work_orders mwo LEFT JOIN vendor_masters vm ON vm.id = mwo.vendor_id WHERE mwo.id = ?", id
         ).stream().findFirst().orElseThrow(() -> ApiException.notFound("Machine Work Order not found."));
         mwo.put("tasks", jdbc.queryForList("SELECT * FROM machine_work_order_tasks WHERE machine_work_order_id = ? ORDER BY id ASC", id));
-        mwo.put("parts", jdbc.queryForList("SELECT * FROM machine_work_order_parts WHERE machine_work_order_id = ? ORDER BY id ASC", id));
+        List<Map<String, Object>> parts = jdbc.queryForList("SELECT * FROM machine_work_order_parts WHERE machine_work_order_id = ? ORDER BY id ASC", id);
+        Map<Long, BigDecimal> stockMap = stockLedgerService.currentNewQtyMap();
+        for (Map<String, Object> p : parts) {
+            Object iid = p.get("item_id");
+            p.put("in_stock", iid instanceof Number n ? stockMap.getOrDefault(n.longValue(), BigDecimal.ZERO) : BigDecimal.ZERO);
+        }
+        mwo.put("parts", parts);
         mwo.put("expenses", jdbc.queryForList("SELECT * FROM machine_work_order_expenses WHERE machine_work_order_id = ? ORDER BY id ASC", id));
         mwo.put("qc", jdbc.queryForList("SELECT * FROM machine_work_order_qc WHERE machine_work_order_id = ? ORDER BY id ASC", id));
         mwo.put("timelines", jdbc.queryForList("SELECT * FROM machine_work_order_timelines WHERE machine_work_order_id = ? ORDER BY id DESC", id));

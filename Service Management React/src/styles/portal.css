@@ -391,3 +391,161 @@ body {
   border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
 }
+
+/* Laravel Workshop & Portal Styles */
+.stat-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 14px;
+}
+
+.stat-kpi-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.stat-kpi-card .kpi-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+
+.stat-kpi-card .kpi-value {
+  font-size: 26px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.15;
+}
+
+.truck-plate {
+  display: inline-block;
+  background: #fff4a9;
+  color: #1f1f1f;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid #e5d65e;
+  white-space: nowrap;
+}
+
+.jc-badge {
+  display: inline-block;
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  font-weight: 700;
+  font-size: 12.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.btn-navy {
+  background: #1a233a;
+  color: #ffffff;
+  border: 1px solid #1a233a;
+  font-weight: 600;
+}
+
+.btn-navy:hover {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.btn-navy-outline {
+  background: #ffffff;
+  color: #1a233a;
+  border: 1px solid #cbd5e1;
+  font-weight: 600;
+}
+
+.btn-navy-outline:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.status-mark-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.status-mark-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.status-mark-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.status-mark-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.status-mark-option.is-ok .status-mark-btn.active {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+}
+.status-mark-option.is-ok .status-mark-label.active { color: #16a34a; }
+
+.status-mark-option.is-notok .status-mark-btn.active {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.status-mark-option.is-notok .status-mark-label.active { color: #dc2626; }
+
+.status-mark-option.is-na .status-mark-btn.active {
+  background: #64748b;
+  border-color: #64748b;
+  color: #ffffff;
+}
+.status-mark-option.is-na .status-mark-label.active { color: #475569; }
+
+.activity-timeline {
+  list-style: none;
+  padding-left: 0;
+  font-size: 12.5px;
+}
+
+.activity-timeline li {
+  padding: 6px 0 6px 14px;
+  border-left: 2px solid #cbd5e1;
+  position: relative;
+}
+
+.activity-timeline li::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2563eb;
+  position: absolute;
+  left: -5px;
+  top: 11px;
+}
+
+.qc-requested-row td { background-color: #fffbeb !important; }
+.timer-exceeded-row td { background-color: #fff1f2 !important; }
+.btn-xs { font-size: 11.5px; padding: 2px 7px; }

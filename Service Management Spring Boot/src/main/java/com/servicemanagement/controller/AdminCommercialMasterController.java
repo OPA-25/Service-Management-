@@ -116,11 +116,18 @@ public class AdminCommercialMasterController {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO model_masters (make_id, model_name, remark, status, created_at, updated_at) VALUES (?, ?, ?, 'active', NOW(), NOW())",
+                    "INSERT INTO model_masters (make_id, model_name, configuration, engine, gearbox, rear_axle, tyre_size, engine_oil_capacity, gvw_gcw, remark, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setLong(1, makeId);
             ps.setString(2, modelName);
-            ps.setString(3, str(body.get("remark")));
+            ps.setString(3, str(body.get("configuration")));
+            ps.setString(4, str(body.get("engine")));
+            ps.setString(5, str(body.get("gearbox")));
+            ps.setString(6, str(body.get("rear_axle")));
+            ps.setString(7, str(body.get("tyre_size")));
+            ps.setString(8, str(body.get("engine_oil_capacity")));
+            ps.setString(9, str(body.get("gvw_gcw")));
+            ps.setString(10, str(body.get("remark")));
             return ps;
         }, kh);
         Long id = kh.getKey().longValue();
@@ -132,7 +139,12 @@ public class AdminCommercialMasterController {
         permissionService.require("ModelMaster-edit");
         Long makeId = reqLong(body, "make_id", "Make is required.");
         String modelName = reqStr(body, "model_name", "Model name is required.");
-        jdbc.update("UPDATE model_masters SET make_id=?, model_name=?, remark=?, updated_at=NOW() WHERE id=?", makeId, modelName, str(body.get("remark")), id);
+        jdbc.update(
+                "UPDATE model_masters SET make_id=?, model_name=?, configuration=?, engine=?, gearbox=?, rear_axle=?, tyre_size=?, engine_oil_capacity=?, gvw_gcw=?, remark=?, updated_at=NOW() WHERE id=?",
+                makeId, modelName, str(body.get("configuration")), str(body.get("engine")), str(body.get("gearbox")),
+                str(body.get("rear_axle")), str(body.get("tyre_size")), str(body.get("engine_oil_capacity")),
+                str(body.get("gvw_gcw")), str(body.get("remark")), id
+        );
         return jdbc.queryForMap("SELECT mm.*, mk.make_name FROM model_masters mm LEFT JOIN make_masters mk ON mk.id = mm.make_id WHERE mm.id = ?", id);
     }
 
@@ -254,10 +266,10 @@ public class AdminCommercialMasterController {
     public Map<String, Object> itemLookups() {
         permissionService.requireAny("ItemMaster-index", "ItemMaster-create", "ItemMaster-edit");
         return Map.of(
-                "itemTypes", jdbc.queryForList("SELECT id, name FROM item_type_masters ORDER BY name"),
-                "categories", jdbc.queryForList("SELECT id, name FROM category_masters ORDER BY name"),
-                "brands", jdbc.queryForList("SELECT id, name FROM brand_masters ORDER BY name"),
-                "uoms", jdbc.queryForList("SELECT id, name FROM uom_masters ORDER BY name"),
+                "itemTypes", jdbc.queryForList("SELECT id, item_type_name AS name FROM item_type_masters ORDER BY item_type_name"),
+                "categories", jdbc.queryForList("SELECT id, category_name AS name FROM category_masters ORDER BY category_name"),
+                "brands", jdbc.queryForList("SELECT id, brand_name AS name FROM brand_masters ORDER BY brand_name"),
+                "uoms", jdbc.queryForList("SELECT id, uom_name AS name FROM uom_masters ORDER BY uom_name"),
                 "hsnCodes", jdbc.queryForList("SELECT id, hsn_code, gst_percentage FROM hsn_masters ORDER BY hsn_code"),
                 "models", jdbc.queryForList("SELECT id, model_name FROM model_masters WHERE status='active' ORDER BY model_name")
         );
@@ -269,10 +281,10 @@ public class AdminCommercialMasterController {
         String type = reqStr(body, "type", "Lookup type is required.");
         String value = reqStr(body, "value", "Value is required.");
         switch (type) {
-            case "item_type" -> jdbc.update("INSERT IGNORE INTO item_type_masters (name, created_at, updated_at) VALUES (?, NOW(), NOW())", value);
-            case "category" -> jdbc.update("INSERT IGNORE INTO category_masters (name, created_at, updated_at) VALUES (?, NOW(), NOW())", value);
-            case "brand" -> jdbc.update("INSERT IGNORE INTO brand_masters (name, created_at, updated_at) VALUES (?, NOW(), NOW())", value);
-            case "uom" -> jdbc.update("INSERT IGNORE INTO uom_masters (name, created_at, updated_at) VALUES (?, NOW(), NOW())", value);
+            case "item_type" -> jdbc.update("INSERT IGNORE INTO item_type_masters (item_type_name, status, created_at, updated_at) VALUES (?, 'active', NOW(), NOW())", value);
+            case "category" -> jdbc.update("INSERT IGNORE INTO category_masters (category_name, status, created_at, updated_at) VALUES (?, 'active', NOW(), NOW())", value);
+            case "brand" -> jdbc.update("INSERT IGNORE INTO brand_masters (brand_name, status, created_at, updated_at) VALUES (?, 'active', NOW(), NOW())", value);
+            case "uom" -> jdbc.update("INSERT IGNORE INTO uom_masters (uom_name, status, created_at, updated_at) VALUES (?, 'active', NOW(), NOW())", value);
             case "hsn" -> {
                 BigDecimal gst = dec(body.get("gst_percentage"), BigDecimal.ZERO);
                 jdbc.update("INSERT IGNORE INTO hsn_masters (hsn_code, gst_percentage, created_at, updated_at) VALUES (?, ?, NOW(), NOW())", value, gst);

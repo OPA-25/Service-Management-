@@ -43,11 +43,36 @@ public class AdminProcurementController {
 
     @GetMapping("/procurement/lookups")
     public Map<String, Object> procurementLookups() {
-        return Map.of(
-                "vendors", jdbc.queryForList("SELECT id, vendor_id, vendor_name, state, gstin, credit_days FROM vendor_masters WHERE status='active' ORDER BY vendor_name"),
-                "items", jdbc.queryForList("SELECT id, item_id, item_name, category, brand, uom, hsn_code, gst_percentage, std_purchase_rate FROM item_masters WHERE status='active' ORDER BY item_name"),
-                "company", jdbc.queryForList("SELECT name, address, delivery_address, state, gst_no, term_condition FROM company_settings ORDER BY id ASC LIMIT 1").stream().findFirst().orElse(Map.of())
+        List<Map<String, Object>> vendors = jdbc.queryForList(
+                "SELECT id, vendor_id, vendor_name, supplies, state, city, gstin, mobile_no, credit_days FROM vendor_masters WHERE status='active' ORDER BY vendor_name"
         );
+        List<Map<String, Object>> items = jdbc.queryForList(
+                "SELECT id, item_id, item_name, category, brand, uom, hsn_code, gst_percentage, std_purchase_rate FROM item_masters WHERE status='active' ORDER BY item_name"
+        );
+        Map<String, Object> company = jdbc.queryForList(
+                "SELECT name, address, delivery_address, state, city, pincode, gst_no, phone_number, mobile_number, term_condition FROM company_settings ORDER BY id ASC LIMIT 1"
+        ).stream().findFirst().orElse(Map.of());
+        List<String> states = jdbc.queryForList("SELECT DISTINCT state FROM city_state WHERE state IS NOT NULL AND state <> '' ORDER BY state", String.class);
+        List<String> categories = jdbc.queryForList("SELECT category_name FROM category_masters ORDER BY category_name", String.class);
+        List<String> brands = jdbc.queryForList("SELECT brand_name FROM brand_masters ORDER BY brand_name", String.class);
+        List<String> uoms = jdbc.queryForList("SELECT uom_name FROM uom_masters ORDER BY uom_name", String.class);
+        List<Map<String, Object>> hsnCodes = jdbc.queryForList("SELECT hsn_code, gst_percentage FROM hsn_masters ORDER BY hsn_code");
+        List<Map<String, Object>> purchaseOrders = jdbc.queryForList(
+                "SELECT po.id, po.po_number, po.po_date, po.vendor_id, po.status, po.gst_type, vm.vendor_name " +
+                        "FROM purchase_orders po LEFT JOIN vendor_masters vm ON vm.id = po.vendor_id " +
+                        "WHERE po.status NOT IN ('Cancelled', 'Closed') ORDER BY po.id DESC"
+        );
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("vendors", vendors);
+        res.put("items", items);
+        res.put("company", company);
+        res.put("states", states);
+        res.put("categories", categories);
+        res.put("brands", brands);
+        res.put("uoms", uoms);
+        res.put("hsnCodes", hsnCodes);
+        res.put("purchaseOrders", purchaseOrders);
+        return res;
     }
 
     // ===================== PURCHASE ORDERS =====================
@@ -93,12 +118,21 @@ public class AdminProcurementController {
     public Map<String, Object> getPurchaseOrder(@PathVariable Long id) {
         permissionService.require("PurchaseOrder-index");
         Map<String, Object> po = jdbc.queryForList(
-                "SELECT po.*, vm.vendor_name, vm.gstin AS vendor_gstin, vm.state AS vendor_state FROM purchase_orders po LEFT JOIN vendor_masters vm ON vm.id = po.vendor_id WHERE po.id = ?", id
+                "SELECT po.*, vm.vendor_name, vm.vendor_id AS vendor_code, vm.gstin AS vendor_gstin, vm.state AS vendor_state, vm.city AS vendor_city, vm.mobile_no AS vendor_mobile, vm.supplies AS vendor_supplies FROM purchase_orders po LEFT JOIN vendor_masters vm ON vm.id = po.vendor_id WHERE po.id = ?", id
         ).stream().findFirst().orElseThrow(() -> ApiException.notFound("Purchase Order not found."));
         po.put("items", jdbc.queryForList(
-                "SELECT poi.*, im.item_name, im.oem_part_no FROM purchase_order_items poi LEFT JOIN item_masters im ON im.id = poi.item_id WHERE poi.purchase_order_id = ? ORDER BY poi.id ASC", id
+                "SELECT poi.*, im.item_name, im.oem_part_no, " +
+                        "GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.received_quantity, 0), 0) AS balance_qty " +
+                        "FROM purchase_order_items poi LEFT JOIN item_masters im ON im.id = poi.item_id WHERE poi.purchase_order_id = ? ORDER BY poi.id ASC", id
         ));
+        po.put("invoices", jdbc.queryForList("SELECT * FROM purchase_invoices WHERE purchase_order_id = ? ORDER BY id DESC", id));
+        po.put("grns", jdbc.queryForList("SELECT * FROM grn WHERE purchase_order_id = ? ORDER BY id DESC", id));
         return po;
+    }
+
+    @GetMapping("/purchase-orders/{id}/po-details")
+    public Map<String, Object> getPoDetailsForGrn(@PathVariable Long id) {
+        return getPurchaseOrder(id);
     }
 
     @PostMapping("/purchase-orders")
@@ -125,7 +159,8 @@ public class AdminProcurementController {
             taxable = taxable.add(lineVal);
             tax = tax.add(lineTax);
         }
-        BigDecimal total = taxable.add(tax).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal roundOff = dec(body.get("round_off"), BigDecimal.ZERO);
+        BigDecimal total = taxable.add(tax).add(roundOff).setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal finalTaxable = taxable;
         BigDecimal finalTax = tax;
@@ -133,25 +168,67 @@ public class AdminProcurementController {
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO purchase_orders (po_number, vendor_id, po_date, status, taxable_amount, gst_type, gst_percent, tax_amount, total_amount, round_off, terms_conditions, remark, bill_to, ship_to, created_by, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, 'New', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, NOW(), NOW())",
+                            "VALUES (?, ?, ?, 'New', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, poNumber);
             ps.setLong(2, vendorId);
             ps.setString(3, poDate);
             ps.setBigDecimal(4, finalTaxable);
-            ps.setString(5, str(body.getOrDefault("gst_type", "CGST_SGST")));
+            ps.setString(5, str(body.getOrDefault("gst_type", "cgst_sgst")));
             ps.setBigDecimal(6, dec(body.get("gst_percent"), BigDecimal.ZERO));
             ps.setBigDecimal(7, finalTax);
             ps.setBigDecimal(8, total);
-            ps.setString(9, str(body.get("terms_conditions")));
-            ps.setString(10, str(body.get("remark")));
-            ps.setString(11, str(body.get("bill_to")));
-            ps.setString(12, str(body.get("ship_to")));
-            ps.setObject(13, user != null ? user.getId() : null);
+            ps.setBigDecimal(9, roundOff);
+            ps.setString(10, str(body.get("terms_conditions")));
+            ps.setString(11, str(body.get("remark")));
+            ps.setString(12, toJsonOrStr(body.get("bill_to")));
+            ps.setString(13, toJsonOrStr(body.get("ship_to")));
+            ps.setObject(14, user != null ? user.getId() : null);
             return ps;
         }, kh);
         Long poId = kh.getKey().longValue();
 
+        savePoItems(poId, items);
+        auditLogService.log("App\\Models\\PurchaseOrder", poId, "created", "Created PO " + poNumber, null, body);
+        return getPurchaseOrder(poId);
+    }
+
+    @PutMapping("/purchase-orders/{id}")
+    @Transactional
+    public Map<String, Object> updatePurchaseOrder(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        permissionService.require("PurchaseOrder-edit");
+        getPurchaseOrder(id);
+        Long vendorId = Long.parseLong(String.valueOf(body.get("vendor_id")));
+        String poDate = str(body.getOrDefault("po_date", LocalDate.now().toString()));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = body.get("items") instanceof List<?> l ? (List<Map<String, Object>>) l : List.of();
+        if (items.isEmpty()) throw ApiException.unprocessable("items", "At least one item is required.");
+
+        BigDecimal taxable = BigDecimal.ZERO, tax = BigDecimal.ZERO;
+        for (Map<String, Object> it : items) {
+            BigDecimal qty = dec(it.get("quantity"), BigDecimal.ZERO);
+            BigDecimal rate = dec(it.get("rate"), BigDecimal.ZERO);
+            BigDecimal gstPct = dec(it.get("gst_percent"), BigDecimal.ZERO);
+            BigDecimal lineVal = qty.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+            taxable = taxable.add(lineVal);
+            tax = tax.add(lineVal.multiply(gstPct).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP));
+        }
+        BigDecimal roundOff = dec(body.get("round_off"), BigDecimal.ZERO);
+        BigDecimal total = taxable.add(tax).add(roundOff).setScale(2, RoundingMode.HALF_UP);
+
+        jdbc.update(
+                "UPDATE purchase_orders SET vendor_id=?, po_date=?, taxable_amount=?, gst_type=?, gst_percent=?, tax_amount=?, round_off=?, total_amount=?, terms_conditions=?, remark=?, bill_to=?, ship_to=?, updated_at=NOW() WHERE id=?",
+                vendorId, poDate, taxable, str(body.getOrDefault("gst_type", "cgst_sgst")),
+                dec(body.get("gst_percent"), BigDecimal.ZERO), tax, roundOff, total,
+                str(body.get("terms_conditions")), str(body.get("remark")),
+                toJsonOrStr(body.get("bill_to")), toJsonOrStr(body.get("ship_to")), id
+        );
+        jdbc.update("DELETE FROM purchase_order_items WHERE purchase_order_id = ? AND received_quantity = 0", id);
+        savePoItems(id, items);
+        return getPurchaseOrder(id);
+    }
+
+    private void savePoItems(Long poId, List<Map<String, Object>> items) {
         for (Map<String, Object> it : items) {
             Long itemId = Long.parseLong(String.valueOf(it.get("item_id")));
             Map<String, Object> master = jdbc.queryForMap("SELECT category, brand, uom, hsn_code, gst_percentage FROM item_masters WHERE id = ?", itemId);
@@ -159,16 +236,21 @@ public class AdminProcurementController {
             BigDecimal rate = dec(it.get("rate"), BigDecimal.ZERO);
             BigDecimal gstPct = it.get("gst_percent") != null ? dec(it.get("gst_percent"), BigDecimal.ZERO) : dec(master.get("gst_percentage"), BigDecimal.ZERO);
             BigDecimal val = qty.multiply(rate).setScale(2, RoundingMode.HALF_UP);
-            jdbc.update(
-                    "INSERT INTO purchase_order_items (purchase_order_id, item_id, category, brand, uom, hsn_code, gst_percent, quantity, rate, total_value, remark, received_quantity, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NOW())",
-                    poId, itemId, strOr(it.get("category"), master.get("category")), strOr(it.get("brand"), master.get("brand")),
-                    strOr(it.get("uom"), master.get("uom")), strOr(it.get("hsn_code"), master.get("hsn_code")),
-                    gstPct, qty, rate, val, str(it.get("remark"))
-            );
+            if (it.get("id") instanceof Number existingId) {
+                jdbc.update("UPDATE purchase_order_items SET item_id=?, category=?, brand=?, uom=?, hsn_code=?, gst_percent=?, quantity=?, rate=?, total_value=?, remark=?, updated_at=NOW() WHERE id=? AND purchase_order_id=?",
+                        itemId, strOr(it.get("category"), master.get("category")), strOr(it.get("brand"), master.get("brand")),
+                        strOr(it.get("uom"), master.get("uom")), strOr(it.get("hsn_code"), master.get("hsn_code")),
+                        gstPct, qty, rate, val, str(it.get("remark")), existingId.longValue(), poId);
+            } else {
+                jdbc.update(
+                        "INSERT INTO purchase_order_items (purchase_order_id, item_id, category, brand, uom, hsn_code, gst_percent, quantity, rate, total_value, remark, received_quantity, created_at, updated_at) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NOW())",
+                        poId, itemId, strOr(it.get("category"), master.get("category")), strOr(it.get("brand"), master.get("brand")),
+                        strOr(it.get("uom"), master.get("uom")), strOr(it.get("hsn_code"), master.get("hsn_code")),
+                        gstPct, qty, rate, val, str(it.get("remark"))
+                );
+            }
         }
-        auditLogService.log("App\\Models\\PurchaseOrder", poId, "created", "Created PO " + poNumber, null, body);
-        return getPurchaseOrder(poId);
     }
 
     @PostMapping("/purchase-orders/{id}/status")
@@ -235,12 +317,13 @@ public class AdminProcurementController {
     public Map<String, Object> getPurchaseInvoice(@PathVariable Long id) {
         permissionService.require("PurchaseInvoice-index");
         Map<String, Object> inv = jdbc.queryForList(
-                "SELECT pi.*, vm.vendor_name, po.po_number FROM purchase_invoices pi LEFT JOIN vendor_masters vm ON vm.id = pi.vendor_id LEFT JOIN purchase_orders po ON po.id = pi.purchase_order_id WHERE pi.id = ?", id
+                "SELECT pi.*, vm.vendor_name, vm.gstin AS vendor_gstin, po.po_number FROM purchase_invoices pi LEFT JOIN vendor_masters vm ON vm.id = pi.vendor_id LEFT JOIN purchase_orders po ON po.id = pi.purchase_order_id WHERE pi.id = ?", id
         ).stream().findFirst().orElseThrow(() -> ApiException.notFound("Purchase Invoice not found."));
         inv.put("items", jdbc.queryForList(
-                "SELECT pii.*, im.item_name FROM purchase_invoice_items pii LEFT JOIN item_masters im ON im.id = pii.item_id WHERE pii.purchase_invoice_id = ?", id
+                "SELECT pii.*, im.item_name, im.oem_part_no FROM purchase_invoice_items pii LEFT JOIN item_masters im ON im.id = pii.item_id WHERE pii.purchase_invoice_id = ?", id
         ));
-        inv.put("payments", jdbc.queryForList("SELECT * FROM vendor_payments WHERE purchase_invoice_id = ? ORDER BY id DESC", id));
+        inv.put("inwards", jdbc.queryForList("SELECT * FROM grn WHERE purchase_invoice_id = ? ORDER BY id DESC", id));
+        inv.put("payments", jdbc.queryForList("SELECT vp.*, u.name AS paid_by_name FROM vendor_payments vp LEFT JOIN users u ON u.id = vp.paid_by WHERE vp.purchase_invoice_id = ? ORDER BY vp.id DESC", id));
         return inv;
     }
 
@@ -267,14 +350,15 @@ public class AdminProcurementController {
             taxable = taxable.add(lineVal);
             tax = tax.add(lineVal.multiply(gstPct).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP));
         }
-        BigDecimal total = taxable.add(tax).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal roundOff = dec(body.get("round_off"), BigDecimal.ZERO);
+        BigDecimal total = taxable.add(tax).add(roundOff).setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal fTaxable = taxable, fTax = tax;
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO purchase_invoices (system_invoice_no, invoice_number, invoice_date, vendor_id, purchase_order_id, taxable_amount, gst_type, tax_amount, round_off, total_amount, status, remark, created_by, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending', ?, ?, NOW(), NOW())",
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, sysInvNo);
             ps.setString(2, vendorInvNo);
@@ -282,11 +366,12 @@ public class AdminProcurementController {
             ps.setLong(4, vendorId);
             ps.setObject(5, poId);
             ps.setBigDecimal(6, fTaxable);
-            ps.setString(7, str(body.getOrDefault("gst_type", "CGST_SGST")));
+            ps.setString(7, str(body.getOrDefault("gst_type", "cgst_sgst")));
             ps.setBigDecimal(8, fTax);
-            ps.setBigDecimal(9, total);
-            ps.setString(10, str(body.get("remark")));
-            ps.setObject(11, user != null ? user.getId() : null);
+            ps.setBigDecimal(9, roundOff);
+            ps.setBigDecimal(10, total);
+            ps.setString(11, str(body.get("remark")));
+            ps.setObject(12, user != null ? user.getId() : null);
             return ps;
         }, kh);
         Long invId = kh.getKey().longValue();
@@ -393,17 +478,25 @@ public class AdminProcurementController {
         }
         BigDecimal invoiceVal = taxable.add(totalTax).setScale(2, RoundingMode.HALF_UP);
 
+        Long firstPoId = null;
+        if (body.get("purchase_order_id") != null) {
+            firstPoId = numOrNull(body.get("purchase_order_id")) instanceof Number n ? n.longValue() : null;
+        } else if (body.get("purchase_order_ids") instanceof List<?> poIds && !poIds.isEmpty()) {
+            firstPoId = Long.parseLong(String.valueOf(poIds.get(0)));
+        }
+        Long resolvedPoId = firstPoId;
         BigDecimal fTaxable = taxable, fHalfTax = totalTax.divide(new BigDecimal("2"), 2, RoundingMode.HALF_UP), fInvVal = invoiceVal;
+        BigDecimal roundOff = dec(body.get("round_off"), BigDecimal.ZERO);
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO grn (grn_number, grn_date, inward_type, purchase_order_id, purchase_invoice_id, vendor_id, vendor_invoice_no, invoice_date, vehicle_lr_no, received_by, taxable_value, cgst_amount, sgst_amount, igst_amount, invoice_value, round_off, status, remark, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'Pending', ?, NOW(), NOW())",
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'Pending', ?, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, grnNo);
             ps.setString(2, grnDate);
-            ps.setString(3, str(body.getOrDefault("inward_type", body.get("purchase_order_id") != null ? "Against PO" : "Direct Purchase")));
-            ps.setObject(4, numOrNull(body.get("purchase_order_id")));
+            ps.setString(3, str(body.getOrDefault("inward_type", resolvedPoId != null ? "Against PO" : "Direct Purchase")));
+            ps.setObject(4, resolvedPoId);
             ps.setObject(5, numOrNull(body.get("purchase_invoice_id")));
             ps.setLong(6, vendorId);
             ps.setString(7, str(body.get("vendor_invoice_no")));
@@ -413,8 +506,9 @@ public class AdminProcurementController {
             ps.setBigDecimal(11, fTaxable);
             ps.setBigDecimal(12, fHalfTax);
             ps.setBigDecimal(13, fHalfTax);
-            ps.setBigDecimal(14, fInvVal);
-            ps.setString(15, str(body.get("remark")));
+            ps.setBigDecimal(14, fInvVal.add(roundOff));
+            ps.setBigDecimal(15, roundOff);
+            ps.setString(16, str(body.get("remark")));
             return ps;
         }, kh);
         Long grnId = kh.getKey().longValue();
@@ -514,18 +608,52 @@ public class AdminProcurementController {
     // ===================== PAYMENT REGISTER =====================
 
     @GetMapping("/payments")
-    public Map<String, Object> listPayments(@RequestParam(required = false) String search) {
+    public Map<String, Object> listPayments(@RequestParam(required = false) Long vendor_id,
+                                            @RequestParam(required = false) String payment_type,
+                                            @RequestParam(required = false) String date_from,
+                                            @RequestParam(required = false) String date_to,
+                                            @RequestParam(required = false) String search) {
         permissionService.require("PaymentRegister-index");
-        String sql = "SELECT vp.*, vm.vendor_name, pi.system_invoice_no, pi.invoice_number, pi.total_amount AS invoice_total " +
-                "FROM vendor_payments vp " +
-                "LEFT JOIN vendor_masters vm ON vm.id = vp.vendor_id " +
-                "LEFT JOIN purchase_invoices pi ON pi.id = vp.purchase_invoice_id WHERE 1=1" +
-                (search != null && !search.isBlank() ? " AND (vm.vendor_name LIKE ? OR pi.invoice_number LIKE ? OR vp.remarks LIKE ?)" : "") +
-                " ORDER BY vp.id DESC";
-        List<Map<String, Object>> data = (search != null && !search.isBlank())
-                ? jdbc.queryForList(sql, "%" + search.trim() + "%", "%" + search.trim() + "%", "%" + search.trim() + "%")
-                : jdbc.queryForList(sql);
-        return Map.of("data", data);
+        StringBuilder sql = new StringBuilder(
+                "SELECT vp.*, vm.vendor_name, pi.system_invoice_no, pi.invoice_number, pi.invoice_date, pi.total_amount AS invoice_total, u.name AS paid_by_name " +
+                        "FROM vendor_payments vp " +
+                        "LEFT JOIN vendor_masters vm ON vm.id = vp.vendor_id " +
+                        "LEFT JOIN purchase_invoices pi ON pi.id = vp.purchase_invoice_id " +
+                        "LEFT JOIN users u ON u.id = vp.paid_by WHERE 1=1"
+        );
+        List<Object> params = new ArrayList<>();
+        if (vendor_id != null) { sql.append(" AND vp.vendor_id = ?"); params.add(vendor_id); }
+        if ("invoice".equalsIgnoreCase(payment_type)) { sql.append(" AND vp.purchase_invoice_id IS NOT NULL"); }
+        else if ("on_account".equalsIgnoreCase(payment_type)) { sql.append(" AND vp.purchase_invoice_id IS NULL"); }
+        if (date_from != null && !date_from.isBlank()) { sql.append(" AND vp.payment_date >= ?"); params.add(date_from.trim()); }
+        if (date_to != null && !date_to.isBlank()) { sql.append(" AND vp.payment_date <= ?"); params.add(date_to.trim()); }
+        if (search != null && !search.isBlank()) {
+            sql.append(" AND (vm.vendor_name LIKE ? OR pi.invoice_number LIKE ? OR vp.remarks LIKE ?)");
+            String l = "%" + search.trim() + "%";
+            params.addAll(List.of(l, l, l));
+        }
+        sql.append(" ORDER BY vp.id DESC");
+        List<Map<String, Object>> data = jdbc.queryForList(sql.toString(), params.toArray());
+
+        List<Map<String, Object>> allP = jdbc.queryForList("SELECT vendor_id, purchase_invoice_id, amount FROM vendor_payments");
+        BigDecimal totalPaid = BigDecimal.ZERO;
+        long invCount = 0, oaCount = 0;
+        Set<Object> vSet = new HashSet<>();
+        for (Map<String, Object> p : allP) {
+            totalPaid = totalPaid.add(dec(p.get("amount"), BigDecimal.ZERO));
+            if (p.get("purchase_invoice_id") != null) invCount++; else oaCount++;
+            if (p.get("vendor_id") != null) vSet.add(p.get("vendor_id"));
+        }
+        return Map.of(
+                "data", data,
+                "summary", Map.of(
+                        "total_payments", allP.size(),
+                        "total_paid_amount", totalPaid.setScale(2, RoundingMode.HALF_UP),
+                        "against_invoices", invCount,
+                        "on_account", oaCount,
+                        "vendors_paid", vSet.size()
+                )
+        );
     }
 
     @GetMapping("/payments/vendors/{vendorId}/open-invoices")
@@ -533,24 +661,43 @@ public class AdminProcurementController {
         List<Map<String, Object>> list = jdbc.queryForList(
                 "SELECT pi.id, pi.system_invoice_no, pi.invoice_number, pi.invoice_date, pi.total_amount, " +
                         "COALESCE((SELECT SUM(vp.amount) FROM vendor_payments vp WHERE vp.purchase_invoice_id = pi.id), 0) AS paid_amount " +
-                        "FROM purchase_invoices pi WHERE pi.vendor_id = ? AND pi.status <> 'Cancelled' ORDER BY pi.id DESC",
+                        "FROM purchase_invoices pi WHERE pi.vendor_id = ? AND pi.status <> 'Cancelled' " +
+                        "HAVING (pi.total_amount - paid_amount) > 0.01 ORDER BY pi.id DESC",
                 vendorId
         );
         return Map.of("data", list);
     }
 
     @PostMapping("/payments/on-account")
+    @Transactional
     public Map<String, Object> storePayment(@RequestBody Map<String, Object> body) {
         permissionService.require("PaymentRegister-create");
         Long vendorId = Long.parseLong(String.valueOf(body.get("vendor_id")));
+        String payDate = str(body.getOrDefault("payment_date", LocalDate.now().toString()));
+        String remarks = str(body.get("remarks"));
+        AdminUserDetails user = permissionService.currentUser();
+        Long uid = user != null ? user.getId() : null;
+
+        if (body.get("allocations") instanceof List<?> allocs && !allocs.isEmpty()) {
+            for (Object o : allocs) {
+                if (o instanceof Map<?, ?> am) {
+                    Long invId = Long.parseLong(String.valueOf(am.get("invoice_id")));
+                    BigDecimal amt = dec(am.get("amount"), BigDecimal.ZERO);
+                    if (amt.compareTo(BigDecimal.ZERO) > 0) {
+                        jdbc.update("INSERT INTO vendor_payments (vendor_id, purchase_invoice_id, amount, payment_date, remarks, paid_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())",
+                                vendorId, invId, amt, payDate, remarks, uid);
+                    }
+                }
+            }
+            return Map.of("message", "Invoice payments recorded successfully.");
+        }
+
         Long invoiceId = numOrNull(body.get("purchase_invoice_id")) instanceof Number n ? n.longValue() : null;
         BigDecimal amount = dec(body.get("amount"), BigDecimal.ZERO);
         if (amount.compareTo(BigDecimal.ZERO) <= 0) throw ApiException.unprocessable("amount", "Amount must be greater than zero.");
-        String payDate = str(body.getOrDefault("payment_date", LocalDate.now().toString()));
-        AdminUserDetails user = permissionService.currentUser();
 
         jdbc.update("INSERT INTO vendor_payments (vendor_id, purchase_invoice_id, amount, payment_date, remarks, paid_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())",
-                vendorId, invoiceId, amount, payDate, str(body.get("remarks")), user != null ? user.getId() : null);
+                vendorId, invoiceId, amount, payDate, remarks, uid);
         return Map.of("message", "Payment recorded successfully.");
     }
 
@@ -565,10 +712,19 @@ public class AdminProcurementController {
     public ResponseEntity<byte[]> exportPayments() {
         permissionService.require("PaymentRegister-index");
         @SuppressWarnings("unchecked")
-        List<Map<String, Object>> data = (List<Map<String, Object>>) listPayments(null).get("data");
+        List<Map<String, Object>> data = (List<Map<String, Object>>) listPayments(null, null, null, null, null).get("data");
         return exportService.toExcelFromMaps("vendor-payments.xlsx", "Vendor Payments",
                 List.of("ID", "Vendor", "Invoice No", "Payment Date", "Amount", "Remarks"),
                 List.of("id", "vendor_name", "invoice_number", "payment_date", "amount", "remarks"), data);
+    }
+
+    private String toJsonOrStr(Object o) {
+        if (o == null) return "";
+        if (o instanceof Map<?, ?> || o instanceof List<?>) {
+            try { return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(o); }
+            catch (Exception e) { return String.valueOf(o); }
+        }
+        return String.valueOf(o);
     }
 
     private String reqStr(Map<String, Object> body, String key, String msg) {

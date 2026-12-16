@@ -5,7 +5,8 @@ import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import JobCardsPage from './pages/JobCardsPage';
 import JobCardDetailPage from './pages/JobCardDetailPage';
-import { MachineWorkOrderDetailPage, MachineWorkOrdersPage } from './pages/MachineWorkOrdersPage';
+import { MachineWorkOrderDetailPage, MachineWorkOrderReportsPage, MachineWorkOrdersPage } from './pages/MachineWorkOrdersPage';
+import WorkshopMachinesPage from './pages/WorkshopMachinesPage';
 import {
   BookServicePage,
   MechanicAvailabilityPage,
@@ -59,9 +60,12 @@ function AppRoutes() {
       <Route path="/pm-schedulers" element={<Protected><PmSchedulerPage /></Protected>} />
       <Route path="/book-services" element={<Protected><BookServicePage /></Protected>} />
       <Route path="/job-cards" element={<Protected><JobCardsPage /></Protected>} />
+      <Route path="/job-cards/create" element={<Protected><JobCardDetailPage /></Protected>} />
       <Route path="/job-cards/:id/edit" element={<Protected><JobCardDetailPage /></Protected>} />
+      <Route path="/job-cards/:id" element={<Protected><JobCardDetailPage /></Protected>} />
       <Route path="/vehicle-service-history" element={<Protected><VehicleServiceHistoryPage /></Protected>} />
       <Route path="/machine-work-orders" element={<Protected><MachineWorkOrdersPage /></Protected>} />
+      <Route path="/machine-work-orders/reports" element={<Protected><MachineWorkOrderReportsPage /></Protected>} />
       <Route path="/machine-work-orders/:id" element={<Protected><MachineWorkOrderDetailPage /></Protected>} />
       <Route path="/machine-maintenance-records" element={<Protected><MasterCrudPage masterKey="machine-maintenance-records" /></Protected>} />
       <Route path="/mechanic-work-details" element={<Protected><MechanicWorkDetailsPage /></Protected>} />
@@ -90,7 +94,7 @@ function AppRoutes() {
       <Route path="/model-masters" element={<Protected><MasterCrudPage masterKey="model-masters" /></Protected>} />
       <Route path="/mechanic-masters" element={<Protected><MasterCrudPage masterKey="mechanic-masters" /></Protected>} />
       <Route path="/mechanic-skill-masters" element={<Protected><MasterCrudPage masterKey="mechanic-skill-masters" /></Protected>} />
-      <Route path="/workshop-machines" element={<Protected><MasterCrudPage masterKey="workshop-machines" /></Protected>} />
+      <Route path="/workshop-machines" element={<Protected><WorkshopMachinesPage /></Protected>} />
       <Route path="/categories" element={<Protected><MasterCrudPage masterKey="categories" /></Protected>} />
       <Route path="/store-locations" element={<Protected><MasterCrudPage masterKey="store-locations" /></Protected>} />
       <Route path="/labour-task-masters" element={<Protected><MasterCrudPage masterKey="labour-task-masters" /></Protected>} />

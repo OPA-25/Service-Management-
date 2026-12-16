@@ -36,29 +36,83 @@ public class AdminPmAndBookingController {
 
     @GetMapping("/pm-schedulers")
     public Map<String, Object> listPmSchedulers(@RequestParam(required = false) String status,
+                                                @RequestParam(required = false) String status_filter,
                                                 @RequestParam(required = false) String service_type,
+                                                @RequestParam(required = false) String service_type_filter,
+                                                @RequestParam(required = false) String level_filter,
+                                                @RequestParam(required = false) String availability_filter,
+                                                @RequestParam(required = false) String vehicle_type_filter,
                                                 @RequestParam(required = false) String search) {
         permissionService.require("PmScheduler-index");
+        String st = str(status_filter).isEmpty() ? str(status) : str(status_filter);
+        String stype = str(service_type_filter).isEmpty() ? str(service_type) : str(service_type_filter);
+
         StringBuilder sql = new StringBuilder("SELECT * FROM pm_schedulers WHERE 1=1");
         List<Object> params = new ArrayList<>();
-        if (status != null && !status.isBlank()) {
+        if (!st.isEmpty()) {
             sql.append(" AND status = ?");
-            params.add(status);
+            params.add(st);
         }
-        if (service_type != null && !service_type.isBlank()) {
-            sql.append(" AND service_type = ?");
-            params.add(service_type);
+        if (!stype.isEmpty()) {
+            sql.append(" AND LOWER(service_type) = ?");
+            params.add(stype.toLowerCase());
+        }
+        if (level_filter != null && !level_filter.isBlank()) {
+            sql.append(" AND level = ?");
+            params.add(level_filter.trim());
+        }
+        if (availability_filter != null && !availability_filter.isBlank()) {
+            sql.append(" AND availability = ?");
+            params.add(availability_filter.trim());
+        }
+        if (vehicle_type_filter != null && !vehicle_type_filter.isBlank()) {
+            sql.append(" AND vehicle_type = ?");
+            params.add(vehicle_type_filter.trim());
         }
         if (search != null && !search.isBlank()) {
             sql.append(" AND (truck_no LIKE ? OR make_model LIKE ? OR level LIKE ?)");
             String l = "%" + search.trim() + "%";
             params.addAll(List.of(l, l, l));
         }
-        sql.append(" ORDER BY km_to_due ASC, id DESC");
+        sql.append(" ORDER BY id DESC");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params.toArray());
-        List<Map<String, Object>> levels = jdbc.queryForList("SELECT * FROM pm_level_masters WHERE status='active' ORDER BY id");
+        // Add split make / model and compute km_to_due dynamically
+        for (Map<String, Object> r : rows) {
+            String mm = Objects.toString(r.get("make_model"), "");
+            String[] parts = mm.split("\\s+", 2);
+            r.put("make_name", parts.length > 0 ? parts[0] : "-");
+            r.put("model_name", parts.length > 1 ? parts[1] : mm);
+            if (r.get("next_due_km") instanceof Number nd && r.get("odometer") instanceof Number od) {
+                r.put("km_to_due", nd.intValue() - od.intValue());
+            }
+        }
+        List<Map<String, Object>> allRows = jdbc.queryForList("SELECT status, availability FROM pm_schedulers");
+        long overdue = allRows.stream().filter(x -> "Overdue".equalsIgnoreCase(Objects.toString(x.get("status"), ""))).count();
+        long dueSoon = allRows.stream().filter(x -> "Due Soon".equalsIgnoreCase(Objects.toString(x.get("status"), ""))).count();
+        long okCount = allRows.stream().filter(x -> "OK".equalsIgnoreCase(Objects.toString(x.get("status"), ""))).count();
+        long availCount = allRows.stream().filter(x -> Objects.toString(x.get("availability"), "").toLowerCase().contains("available")
+                || Objects.toString(x.get("availability"), "").toLowerCase().contains("idle")).count();
+
+        List<Map<String, Object>> levels = jdbc.queryForList("SELECT * FROM pm_level_masters WHERE status='active' ORDER BY every_nth_service, id");
         List<Map<String, Object>> trucks = getAllActiveTrucks();
-        return Map.of("data", rows, "levels", levels, "trucks", trucks);
+        List<String> filterLevels = jdbc.queryForList("SELECT DISTINCT level FROM pm_schedulers WHERE level IS NOT NULL AND level <> '' ORDER BY level", String.class);
+        List<String> filterAvail = jdbc.queryForList("SELECT DISTINCT availability FROM pm_schedulers WHERE availability IS NOT NULL AND availability <> '' ORDER BY availability", String.class);
+
+        Map<String, Object> summary = Map.of(
+                "total", allRows.size(),
+                "overdue", overdue,
+                "due_soon", dueSoon,
+                "ok", okCount,
+                "available", availCount
+        );
+        return Map.of(
+                "data", rows,
+                "summary", summary,
+                "levels", levels,
+                "trucks", trucks,
+                "filterLevels", filterLevels,
+                "filterAvailabilities", filterAvail
+        );
     }
 
     @GetMapping("/pm-schedulers/latest-odometer")
@@ -66,16 +120,35 @@ public class AdminPmAndBookingController {
         permissionService.require("PmScheduler-index");
         String truck = truck_no.trim().toUpperCase();
         Integer odom = resolveLatestOdometer(truck);
-        return Map.of("truck_no", truck, "odometer", odom);
+        return Map.of("success", true, "truck_no", truck, "odometer", odom);
     }
 
     @GetMapping("/pm-schedulers/due-suggestion")
     public Map<String, Object> dueSuggestion(@RequestParam String truck_no,
+                                             @RequestParam(required = false) String make_model,
                                              @RequestParam(required = false) String level) {
         permissionService.require("PmScheduler-index");
         String truck = truck_no.trim().toUpperCase();
         int currentOdom = resolveLatestOdometer(truck);
-        String resolvedLevel = (level != null && !level.isBlank()) ? level.trim() : "PM-A";
+
+        // Determine upcoming PM level from completed Preventive Job Cards
+        Integer completedCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM job_cards WHERE truck_no = ? AND LOWER(job_type) = 'preventive' AND status IN ('Completed','Closed')",
+                Integer.class, truck
+        );
+        int nextServiceNo = (completedCount != null ? completedCount : 0) + 1;
+        List<Map<String, Object>> activeLevels = jdbc.queryForList(
+                "SELECT * FROM pm_level_masters WHERE status='active' AND COALESCE(every_nth_service, 0) > 0 ORDER BY every_nth_service DESC"
+        );
+        String upcomingLevel = "PM-A";
+        for (Map<String, Object> lvl : activeLevels) {
+            int nth = ((Number) lvl.get("every_nth_service")).intValue();
+            if (nth > 0 && nextServiceNo % nth == 0) {
+                upcomingLevel = Objects.toString(lvl.get("pm_code"), "PM-A");
+                break;
+            }
+        }
+        String resolvedLevel = (level != null && !level.isBlank()) ? level.trim() : upcomingLevel;
         int intervalKm = 15000;
         List<Map<String, Object>> lvlRows = jdbc.queryForList("SELECT every_km FROM pm_level_masters WHERE pm_code = ? LIMIT 1", resolvedLevel);
         if (!lvlRows.isEmpty() && lvlRows.get(0).get("every_km") != null) {
@@ -85,8 +158,10 @@ public class AdminPmAndBookingController {
         int nextDueKm = currentOdom + intervalKm;
         LocalDate nextDueDate = LocalDate.now().plusDays(90);
         return Map.of(
+                "success", true,
                 "truck_no", truck,
                 "level", resolvedLevel,
+                "upcoming_level", upcomingLevel,
                 "current_odometer", currentOdom,
                 "interval_km", intervalKm,
                 "next_due_km", nextDueKm,
@@ -184,15 +259,37 @@ public class AdminPmAndBookingController {
 
     @GetMapping("/book-services")
     public Map<String, Object> listServiceBookings(@RequestParam(required = false) String status,
+                                                   @RequestParam(required = false) String status_filter,
+                                                   @RequestParam(required = false) String level_filter,
+                                                   @RequestParam(required = false) String vehicle_type_filter,
+                                                   @RequestParam(required = false) String date_from,
+                                                   @RequestParam(required = false) String date_to,
                                                    @RequestParam(required = false) String search) {
         permissionService.require("BookService-index");
+        String st = str(status_filter).isEmpty() ? str(status) : str(status_filter);
         StringBuilder sql = new StringBuilder(
                 "SELECT sb.*, jc.job_card_no FROM service_bookings sb LEFT JOIN job_cards jc ON jc.id = sb.job_card_id WHERE 1=1"
         );
         List<Object> params = new ArrayList<>();
-        if (status != null && !status.isBlank()) {
+        if (!st.isEmpty()) {
             sql.append(" AND sb.status = ?");
-            params.add(status);
+            params.add(st);
+        }
+        if (level_filter != null && !level_filter.isBlank()) {
+            sql.append(" AND sb.level = ?");
+            params.add(level_filter.trim());
+        }
+        if (vehicle_type_filter != null && !vehicle_type_filter.isBlank()) {
+            sql.append(" AND sb.vehicle_type = ?");
+            params.add(vehicle_type_filter.trim());
+        }
+        if (date_from != null && !date_from.isBlank()) {
+            sql.append(" AND DATE(sb.created_at) >= ?");
+            params.add(date_from.trim());
+        }
+        if (date_to != null && !date_to.isBlank()) {
+            sql.append(" AND DATE(sb.created_at) <= ?");
+            params.add(date_to.trim());
         }
         if (search != null && !search.isBlank()) {
             sql.append(" AND (sb.truck_no LIKE ? OR sb.make_model LIKE ? OR sb.level LIKE ?)");
@@ -200,16 +297,57 @@ public class AdminPmAndBookingController {
             params.addAll(List.of(l, l, l));
         }
         sql.append(" ORDER BY sb.id DESC");
+        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params.toArray());
+        for (Map<String, Object> r : rows) {
+            String mm = Objects.toString(r.get("make_model"), "");
+            String[] parts = mm.split("\\s+", 2);
+            r.put("make_name", parts.length > 0 ? parts[0] : "-");
+            r.put("model_name", parts.length > 1 ? parts[1] : mm);
+        }
+        List<Map<String, Object>> allBookings = jdbc.queryForList("SELECT status, job_card_id FROM service_bookings");
+        Map<String, Object> summary = Map.of(
+                "total", allBookings.size(),
+                "pending", allBookings.stream().filter(b -> "Pending".equalsIgnoreCase(Objects.toString(b.get("status"), ""))).count(),
+                "approved", allBookings.stream().filter(b -> "Approved".equalsIgnoreCase(Objects.toString(b.get("status"), ""))).count(),
+                "rejected", allBookings.stream().filter(b -> "Rejected".equalsIgnoreCase(Objects.toString(b.get("status"), ""))).count(),
+                "with_job_cards", allBookings.stream().filter(b -> b.get("job_card_id") != null).count()
+        );
         return Map.of(
-                "data", jdbc.queryForList(sql.toString(), params.toArray()),
+                "data", rows,
+                "summary", summary,
                 "trucks", getAllActiveTrucks(),
                 "levels", jdbc.queryForList("SELECT * FROM pm_level_masters WHERE status='active' ORDER BY id")
         );
     }
 
     @PostMapping("/book-services")
+    @Transactional
     public Map<String, Object> createServiceBooking(@RequestBody Map<String, Object> body) {
         permissionService.require("BookService-create");
+        if (body.get("trucks") instanceof List<?> trucksList && !trucksList.isEmpty()) {
+            List<String> duplicates = new ArrayList<>();
+            List<Map<String, Object>> created = new ArrayList<>();
+            for (Object itemObj : trucksList) {
+                if (!(itemObj instanceof Map<?, ?> tm)) continue;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> tMap = (Map<String, Object>) tm;
+                String truckNo = reqStr(tMap, "truck_no", "Truck number is required.").toUpperCase();
+                Integer openCnt = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM service_bookings WHERE truck_no = ? AND status IN ('Pending','Approved','On Hold') AND job_card_id IS NULL",
+                        Integer.class, truckNo
+                );
+                if (openCnt != null && openCnt > 0) {
+                    duplicates.add(truckNo);
+                    continue;
+                }
+                created.add(insertSingleBooking(tMap));
+            }
+            return Map.of("created", created, "duplicates", duplicates);
+        }
+        return insertSingleBooking(body);
+    }
+
+    private Map<String, Object> insertSingleBooking(Map<String, Object> body) {
         String truckNo = reqStr(body, "truck_no", "Truck number is required.").toUpperCase();
         Map<String, Object> info = lookupTruckInfo(truckNo);
         String serviceType = str(body.getOrDefault("service_type", "preventive")).toLowerCase();
@@ -221,19 +359,20 @@ public class AdminPmAndBookingController {
         String finalLevel = level;
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO service_bookings (truck_no, make_model, vehicle_type, deployment, odometer, level, service_type, next_due_km, next_due_date, status, remarks, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, NOW(), NOW())",
+                    "INSERT INTO service_bookings (pm_scheduler_id, truck_no, make_model, vehicle_type, deployment, odometer, level, service_type, next_due_km, next_due_date, status, remarks, created_at, updated_at) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, truckNo);
-            ps.setString(2, str(body.getOrDefault("make_model", info.getOrDefault("make_model", ""))));
-            ps.setString(3, str(body.getOrDefault("vehicle_type", info.getOrDefault("vehicle_type", "Connected"))));
-            ps.setString(4, str(body.getOrDefault("deployment", "Fixed Contract")));
-            ps.setInt(5, odom);
-            ps.setString(6, finalLevel);
-            ps.setString(7, serviceType);
-            ps.setObject(8, intOrNull(body.get("next_due_km")));
-            ps.setString(9, str(body.get("next_due_date")));
-            ps.setString(10, str(body.get("remarks")));
+            ps.setObject(1, intOrNull(body.get("pm_scheduler_id")));
+            ps.setString(2, truckNo);
+            ps.setString(3, str(body.getOrDefault("make_model", info.getOrDefault("make_model", ""))));
+            ps.setString(4, str(body.getOrDefault("vehicle_type", info.getOrDefault("vehicle_type", "Connected"))));
+            ps.setString(5, str(body.getOrDefault("deployment", "Fixed Contract")));
+            ps.setInt(6, odom);
+            ps.setString(7, finalLevel);
+            ps.setString(8, serviceType);
+            ps.setObject(9, intOrNull(body.get("next_due_km")));
+            ps.setString(10, str(body.get("next_due_date")));
+            ps.setString(11, str(body.get("remarks")));
             return ps;
         }, kh);
         Long id = kh.getKey().longValue();
@@ -325,18 +464,30 @@ public class AdminPmAndBookingController {
     // ===================== VEHICLE SERVICE HISTORY =====================
 
     @GetMapping("/vehicle-service-history")
-    public Map<String, Object> vehicleServiceHistory(@RequestParam(required = false) String truck_no) {
+    public Map<String, Object> vehicleServiceHistory(@RequestParam(required = false) String truck_no,
+                                                     @RequestParam(required = false) String job_type,
+                                                     @RequestParam(required = false) String status) {
         permissionService.require("VehicleServiceHistory-index");
         StringBuilder sql = new StringBuilder(
                 "SELECT jc.*, " +
                         "(SELECT COALESCE(SUM(sale_value + COALESCE(gst_amount, 0)), 0) FROM job_card_parts WHERE job_card_id = jc.id AND status = 'Issued') AS parts_total, " +
-                        "(SELECT COALESCE(SUM(task_amount), 0) FROM job_card_tasks_mechanism WHERE job_card_id = jc.id) AS labour_total " +
+                        "(SELECT COALESCE(SUM(task_amount), 0) FROM job_card_tasks_mechanism WHERE job_card_id = jc.id) AS labour_total, " +
+                        "(SELECT COUNT(*) FROM job_card_tasks_mechanism WHERE job_card_id = jc.id) AS tasks_count, " +
+                        "(SELECT COUNT(*) FROM job_card_tasks_mechanism WHERE job_card_id = jc.id AND status = 'Completed') AS tasks_done " +
                         "FROM job_cards jc WHERE 1=1"
         );
         List<Object> params = new ArrayList<>();
         if (truck_no != null && !truck_no.isBlank()) {
             sql.append(" AND jc.truck_no LIKE ?");
             params.add("%" + truck_no.trim() + "%");
+        }
+        if (job_type != null && !job_type.isBlank()) {
+            sql.append(" AND LOWER(jc.job_type) = ?");
+            params.add(job_type.trim().toLowerCase());
+        }
+        if (status != null && !status.isBlank()) {
+            sql.append(" AND jc.status = ?");
+            params.add(status.trim());
         }
         sql.append(" ORDER BY jc.id DESC");
         return Map.of("data", jdbc.queryForList(sql.toString(), params.toArray()), "trucks", getAllActiveTrucks());
@@ -365,8 +516,8 @@ public class AdminPmAndBookingController {
 
     private List<Map<String, Object>> getAllActiveTrucks() {
         List<Map<String, Object>> list = new ArrayList<>();
-        list.addAll(jdbc.queryForList("SELECT reg_no, make, vehicle_model, 'Connected' AS vehicle_type, odometer_reading FROM vehicle_masters WHERE COALESCE(admin_status, 'active') = 'active' ORDER BY reg_no"));
-        list.addAll(jdbc.queryForList("SELECT reg_no, make, vehicle_model, 'Non-Connected' AS vehicle_type, odometer_reading FROM non_connected_vehicles WHERE COALESCE(status, 'active') = 'active' ORDER BY reg_no"));
+        list.addAll(jdbc.queryForList("SELECT reg_no, vin_no, make, vehicle_model, 'Connected' AS vehicle_type, odometer_reading, purchase_date FROM vehicle_masters WHERE COALESCE(admin_status, 'active') = 'active' ORDER BY reg_no"));
+        list.addAll(jdbc.queryForList("SELECT reg_no, vin_no, make, vehicle_model, 'Non-Connected' AS vehicle_type, odometer_reading, purchase_date FROM non_connected_vehicles WHERE COALESCE(status, 'active') = 'active' ORDER BY reg_no"));
         return list;
     }
 

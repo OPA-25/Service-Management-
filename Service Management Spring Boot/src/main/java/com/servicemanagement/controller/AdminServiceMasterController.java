@@ -235,10 +235,12 @@ public class AdminServiceMasterController {
     public Map<String, Object> workshopMachineLookups() {
         return Map.of(
                 "categories", jdbc.queryForList("SELECT id, category_name AS name FROM categories WHERE status='active' ORDER BY category_name"),
+                "makes", jdbc.queryForList("SELECT id, make_name AS name FROM make_masters WHERE status='active' ORDER BY make_name"),
+                "models", jdbc.queryForList("SELECT mm.id, mm.make_id, mm.model_name AS name, mk.make_name FROM model_masters mm LEFT JOIN make_masters mk ON mk.id = mm.make_id WHERE mm.status='active' ORDER BY mm.model_name"),
                 "locations", jdbc.queryForList("SELECT id, store_location_name AS name FROM store_locations WHERE status='active' ORDER BY store_location_name"),
                 "conditions", jdbc.queryForList("SELECT id, name, is_available FROM workshop_machine_conditions WHERE status='active' ORDER BY id"),
                 "serviceOptions", jdbc.queryForList("SELECT id, name FROM maintenance_service_options WHERE status='active' ORDER BY id"),
-                "vendors", jdbc.queryForList("SELECT id, vendor_name FROM vendor_masters WHERE status='active' ORDER BY vendor_name")
+                "vendors", jdbc.queryForList("SELECT id, vendor_id, vendor_name FROM vendor_masters WHERE status='active' ORDER BY vendor_name")
         );
     }
 
@@ -248,13 +250,9 @@ public class AdminServiceMasterController {
         String sql = "SELECT * FROM workshop_machines WHERE 1=1"
                 + (search != null && !search.isBlank() ? " AND (asset_code LIKE ? OR machine_tool LIKE ? OR category LIKE ? OR location LIKE ?)" : "")
                 + " ORDER BY id DESC";
-        List<Map<String, Object>> data;
-        if (search != null && !search.isBlank()) {
-            String l = "%" + search.trim() + "%";
-            data = jdbc.queryForList(sql, l, l, l, l);
-        } else {
-            data = jdbc.queryForList(sql);
-        }
+        List<Map<String, Object>> data = (search != null && !search.isBlank())
+                ? jdbc.queryForList(sql, "%" + search.trim() + "%", "%" + search.trim() + "%", "%" + search.trim() + "%", "%" + search.trim() + "%")
+                : jdbc.queryForList(sql);
         LocalDate today = LocalDate.now();
         for (Map<String, Object> m : data) {
             Object nd = m.get("next_due");
@@ -265,7 +263,18 @@ public class AdminServiceMasterController {
                 } catch (Exception ignored) {}
             }
         }
-        return Map.of("data", data);
+        List<Map<String, Object>> allM = jdbc.queryForList("SELECT `condition` FROM workshop_machines");
+        BigDecimal totalSpend = jdbc.queryForObject("SELECT COALESCE(SUM(total_cost), 0) FROM machine_work_orders", BigDecimal.class);
+        Map<String, Object> summary = Map.of(
+                "total", allM.size(),
+                "running", allM.stream().filter(x -> "Running".equalsIgnoreCase(Objects.toString(x.get("condition"), ""))).count(),
+                "under_repair", allM.stream().filter(x -> "Under Repair".equalsIgnoreCase(Objects.toString(x.get("condition"), ""))).count(),
+                "under_maintenance", allM.stream().filter(x -> "Under Maintenance".equalsIgnoreCase(Objects.toString(x.get("condition"), ""))).count(),
+                "breakdown", allM.stream().filter(x -> "Breakdown".equalsIgnoreCase(Objects.toString(x.get("condition"), ""))).count(),
+                "calibration_due", allM.stream().filter(x -> "Calibration Due".equalsIgnoreCase(Objects.toString(x.get("condition"), ""))).count(),
+                "maintenance_cost", totalSpend != null ? totalSpend : BigDecimal.ZERO
+        );
+        return Map.of("data", data, "summary", summary);
     }
 
     @GetMapping("/workshop-machines/{id}")
@@ -276,50 +285,82 @@ public class AdminServiceMasterController {
         List<Map<String, Object>> records = jdbc.queryForList(
                 "SELECT * FROM machine_maintenance_masters WHERE workshop_machine_id = ? ORDER BY id DESC", id
         );
+        List<Map<String, Object>> workOrders = jdbc.queryForList(
+                "SELECT * FROM machine_work_orders WHERE workshop_machine_id = ? ORDER BY id DESC", id
+        );
         m.put("maintenance_records", records);
+        m.put("work_orders", workOrders);
         return m;
     }
 
     @PostMapping("/workshop-machines")
+    @Transactional
     public Map<String, Object> createWorkshopMachine(@RequestBody Map<String, Object> body) {
         permissionService.require("WorkshopMachine-create");
-        String assetCode = str(body.get("asset_code"));
-        if (assetCode.isEmpty()) assetCode = numberSeriesService.nextSimpleCode("workshop_machines", "asset_code", "MCH-", 3);
         String machineTool = reqStr(body, "machine_tool", "Machine/Tool name is required.");
-        int freqDays = intVal(body.get("frequency_days"), 90);
-        String lastMaint = nullIfBlank(body.get("last_maintenance"));
-        String nextDue = nullIfBlank(body.get("next_due"));
-        if (nextDue == null && lastMaint != null) {
-            nextDue = LocalDate.parse(lastMaint).plusDays(freqDays).toString();
+        int qty = Math.max(1, Math.min(50, intVal(body.get("quantity"), 1)));
+        List<?> units = body.get("units") instanceof List<?> u ? u : List.of();
+        List<Map<String, Object>> created = new ArrayList<>();
+
+        for (int i = 0; i < qty; i++) {
+            Map<?, ?> unit = (qty > 1 && i < units.size() && units.get(i) instanceof Map<?, ?> um) ? um : body;
+            String assetCode = (qty == 1 && !str(body.get("asset_code")).isEmpty())
+                    ? str(body.get("asset_code"))
+                    : numberSeriesService.nextSimpleCode("workshop_machines", "asset_code", "MCH-", 3);
+            String freq = str(unit.get("maintenance_frequency"));
+            if (freq.isEmpty()) freq = str(body.getOrDefault("maintenance_frequency", "Quarterly"));
+            int freqDays = unit.get("frequency_days") != null ? intVal(unit.get("frequency_days"), daysForFreq(freq)) : daysForFreq(freq);
+            String lastMaint = nullIfBlank(body.get("last_maintenance"));
+            String nextDue = nullIfBlank(body.get("next_due"));
+            if (nextDue == null && lastMaint != null) {
+                nextDue = LocalDate.parse(lastMaint).plusDays(freqDays).toString();
+            }
+            String loc = str(unit.get("location")).isEmpty() ? str(body.get("location")) : str(unit.get("location"));
+            String ser = str(unit.get("serial_number")).isEmpty() ? str(body.get("serial_number")) : str(unit.get("serial_number"));
+            String finalCode = assetCode;
+            String finalNext = nextDue;
+            String finalLoc = loc;
+            String finalSer = ser;
+            String finalFreq = freq;
+
+            KeyHolder kh = new GeneratedKeyHolder();
+            jdbc.update(con -> {
+                PreparedStatement ps = con.prepareStatement(
+                        "INSERT INTO workshop_machines (asset_code, machine_tool, category, make, model, serial_number, location, year_installed, maintenance_frequency, frequency_days, last_maintenance, next_due, serviced_by, `condition`, maintenance_status, remark, created_at, updated_at) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())",
+                        Statement.RETURN_GENERATED_KEYS);
+                ps.setString(1, finalCode);
+                ps.setString(2, machineTool);
+                ps.setString(3, str(body.get("category")));
+                ps.setString(4, str(body.get("make")));
+                ps.setString(5, str(body.get("model")));
+                ps.setString(6, finalSer);
+                ps.setString(7, finalLoc);
+                ps.setObject(8, numOrNull(body.get("year_installed")));
+                ps.setString(9, finalFreq);
+                ps.setInt(10, freqDays);
+                ps.setObject(11, lastMaint);
+                ps.setObject(12, finalNext);
+                ps.setString(13, str(body.getOrDefault("serviced_by", "In-House")));
+                ps.setString(14, str(body.getOrDefault("condition", "Running")));
+                ps.setString(15, str(body.getOrDefault("maintenance_status", "Not Scheduled Yet")));
+                ps.setString(16, str(body.get("remark")));
+                return ps;
+            }, kh);
+            created.add(getWorkshopMachine(kh.getKey().longValue()));
         }
-        String finalCode = assetCode;
-        String finalNext = nextDue;
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO workshop_machines (asset_code, machine_tool, category, make, model, serial_number, location, year_installed, maintenance_frequency, frequency_days, last_maintenance, next_due, serviced_by, `condition`, maintenance_status, remark, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())",
-                    Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, finalCode);
-            ps.setString(2, machineTool);
-            ps.setString(3, str(body.get("category")));
-            ps.setString(4, str(body.get("make")));
-            ps.setString(5, str(body.get("model")));
-            ps.setString(6, str(body.get("serial_number")));
-            ps.setString(7, str(body.get("location")));
-            ps.setObject(8, numOrNull(body.get("year_installed")));
-            ps.setString(9, str(body.getOrDefault("maintenance_frequency", "Quarterly")));
-            ps.setInt(10, freqDays);
-            ps.setObject(11, lastMaint);
-            ps.setObject(12, finalNext);
-            ps.setString(13, str(body.getOrDefault("serviced_by", "In-House")));
-            ps.setString(14, str(body.getOrDefault("condition", "Running")));
-            ps.setString(15, str(body.getOrDefault("maintenance_status", "OK")));
-            ps.setString(16, str(body.get("remark")));
-            return ps;
-        }, kh);
-        Long id = kh.getKey().longValue();
-        return getWorkshopMachine(id);
+        return created.size() == 1 ? created.get(0) : Map.of("created", created, "count", created.size());
+    }
+
+    private int daysForFreq(String freq) {
+        return switch (freq != null ? freq.trim() : "") {
+            case "Weekly" -> 7;
+            case "Monthly" -> 30;
+            case "Quarterly" -> 90;
+            case "Half-Yearly" -> 180;
+            case "Yearly", "Annual" -> 365;
+            default -> 90;
+        };
     }
 
     @PutMapping("/workshop-machines/{id}")
@@ -608,15 +649,43 @@ public class AdminServiceMasterController {
     }
 
     @PostMapping("/checklist-masters")
+    @Transactional
     public Map<String, Object> createChecklist(@RequestBody Map<String, Object> body) {
         permissionService.require("ChecklistMaster-create");
-        String code = reqStr(body, "checklist_code", "Checklist code is required.");
+        String type = str(body.getOrDefault("type", "PM"));
+        String code = str(body.get("checklist_code"));
+        if (code.isEmpty()) {
+            String prefix = switch (type.toUpperCase()) {
+                case "BREAKDOWN" -> "CHK-BD-";
+                case "TYRE" -> "CHK-TY-";
+                case "ACCIDENT" -> "CHK-AC-";
+                case "QC" -> "CHK-QC-";
+                default -> "CHK-PM-";
+            };
+            code = numberSeriesService.nextSimpleCode("checklist_codes", "checklist_code", prefix, 4);
+            jdbc.update("INSERT IGNORE INTO checklist_codes (checklist_code, type, remark, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())",
+                    code, type, str(body.get("remark")));
+        }
+
+        if (body.get("items") instanceof List<?> itemList && !itemList.isEmpty()) {
+            for (Object o : itemList) {
+                if (!(o instanceof Map<?, ?> row)) continue;
+                String cp = str(row.get("check_point"));
+                if (cp.isEmpty()) continue;
+                jdbc.update(
+                        "INSERT INTO checklist_masters (checklist_code, `group`, check_point, method, standard_spec, remark, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
+                        code, str(row.get("group")), cp, str(row.get("method")), str(row.get("standard_spec")), str(row.get("remark"))
+                );
+            }
+            return Map.of("message", "Checklist items created.", "checklist_code", code);
+        }
+
         String cp = reqStr(body, "check_point", "Check point is required.");
         jdbc.update(
                 "INSERT INTO checklist_masters (checklist_code, `group`, check_point, method, standard_spec, remark, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
                 code, str(body.get("group")), cp, str(body.get("method")), str(body.get("standard_spec")), str(body.get("remark"))
         );
-        return Map.of("message", "Checklist item created.");
+        return Map.of("message", "Checklist item created.", "checklist_code", code);
     }
 
     @PutMapping("/checklist-masters/{id}")
@@ -721,19 +790,27 @@ public class AdminServiceMasterController {
     @Transactional
     public Map<String, Object> createPmLevel(@RequestBody Map<String, Object> body) {
         permissionService.requireAny("ServiceTypeMaster-create", "PmLevelMaster-create");
-        String code = reqStr(body, "pm_code", "Code is required.");
-        String name = reqStr(body, "pm_name", "Name is required.");
+        String svcType = str(body.getOrDefault("service_type", "preventive"));
+        String code = str(body.get("pm_code"));
+        if (code.isEmpty()) {
+            code = numberSeriesService.nextSimpleCode("pm_level_masters", "pm_code", "preventive".equals(svcType) ? "PM-" : "ST-", 2);
+        }
+        String name = str(body.get("pm_name"));
+        if (name.isEmpty()) name = code;
+        String finalCode = code;
+        String finalName = name;
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO pm_level_masters (pm_code, pm_name, service_type, every_nth_service, every_km, badge_color, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
+                    "INSERT INTO pm_level_masters (pm_code, pm_name, service_type, every_nth_service, every_km, inherited_from_id, badge_color, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
                     Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, code);
-            ps.setString(2, name);
-            ps.setString(3, str(body.getOrDefault("service_type", "preventive")));
+            ps.setString(1, finalCode);
+            ps.setString(2, finalName);
+            ps.setString(3, svcType);
             ps.setObject(4, numOrNull(body.get("every_nth_service")));
             ps.setObject(5, numOrNull(body.get("every_km")));
-            ps.setString(6, str(body.getOrDefault("badge_color", "#0d6efd")));
+            ps.setObject(6, numOrNull(body.get("inherited_from_id")));
+            ps.setString(7, str(body.getOrDefault("badge_color", "#0d6efd")));
             return ps;
         }, kh);
         Long id = kh.getKey().longValue();
@@ -746,10 +823,10 @@ public class AdminServiceMasterController {
     public Map<String, Object> updatePmLevel(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         permissionService.requireAny("ServiceTypeMaster-edit", "PmLevelMaster-edit");
         jdbc.update(
-                "UPDATE pm_level_masters SET pm_name=?, service_type=?, every_nth_service=?, every_km=?, badge_color=?, updated_at=NOW() WHERE id=?",
+                "UPDATE pm_level_masters SET pm_name=?, service_type=?, every_nth_service=?, every_km=?, inherited_from_id=?, badge_color=?, updated_at=NOW() WHERE id=?",
                 reqStr(body, "pm_name", "Name is required."), str(body.getOrDefault("service_type", "preventive")),
                 numOrNull(body.get("every_nth_service")), numOrNull(body.get("every_km")),
-                str(body.getOrDefault("badge_color", "#0d6efd")), id
+                numOrNull(body.get("inherited_from_id")), str(body.getOrDefault("badge_color", "#0d6efd")), id
         );
         syncServiceTypeRelations(id, body);
         return jdbc.queryForMap("SELECT * FROM pm_level_masters WHERE id = ?", id);
@@ -804,14 +881,70 @@ public class AdminServiceMasterController {
     }
 
     @PostMapping("/preventive-maintenance-plans")
+    @Transactional
     public Map<String, Object> createPmPlan(@RequestBody Map<String, Object> body) {
+        String modelsJson = toJsonArray(body.get("applicable_models"));
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO preventive_maintenance_plans (applicable_models, interval_km, interval_days, pm_b_every_nth_service, pm_c_every_nth_service, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', NOW(), NOW())",
+                    Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, modelsJson);
+            ps.setInt(2, intVal(body.get("interval_km"), 15000));
+            ps.setInt(3, intVal(body.get("interval_days"), 90));
+            ps.setInt(4, intVal(body.get("pm_b_every_nth_service"), 3));
+            ps.setInt(5, intVal(body.get("pm_c_every_nth_service"), 6));
+            return ps;
+        }, kh);
+        Long id = kh.getKey().longValue();
+        syncPlanScopes(id, body);
+        return Map.of("message", "PM plan created.", "id", id);
+    }
+
+    @PutMapping("/preventive-maintenance-plans/{id}")
+    @Transactional
+    public Map<String, Object> updatePmPlan(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        String modelsJson = toJsonArray(body.get("applicable_models"));
         jdbc.update(
-                "INSERT INTO preventive_maintenance_plans (applicable_models, interval_km, interval_days, pm_b_every_nth_service, pm_c_every_nth_service, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', NOW(), NOW())",
-                reqStr(body, "applicable_models", "Applicable models required."),
-                intVal(body.get("interval_km"), 15000), intVal(body.get("interval_days"), 90),
-                intVal(body.get("pm_b_every_nth_service"), 3), intVal(body.get("pm_c_every_nth_service"), 6)
+                "UPDATE preventive_maintenance_plans SET applicable_models=?, interval_km=?, interval_days=?, pm_b_every_nth_service=?, pm_c_every_nth_service=?, updated_at=NOW() WHERE id=?",
+                modelsJson, intVal(body.get("interval_km"), 15000), intVal(body.get("interval_days"), 90),
+                intVal(body.get("pm_b_every_nth_service"), 3), intVal(body.get("pm_c_every_nth_service"), 6), id
         );
-        return Map.of("message", "PM plan created.");
+        syncPlanScopes(id, body);
+        return Map.of("message", "PM plan updated.");
+    }
+
+    @DeleteMapping("/preventive-maintenance-plans/{id}")
+    @Transactional
+    public Map<String, Object> deletePmPlan(@PathVariable Long id) {
+        jdbc.update("DELETE FROM preventive_maintenance_plan_scopes WHERE preventive_maintenance_plan_id = ?", id);
+        jdbc.update("DELETE FROM preventive_maintenance_plans WHERE id = ?", id);
+        return Map.of("message", "PM plan deleted.");
+    }
+
+    private void syncPlanScopes(Long planId, Map<String, Object> body) {
+        for (Map.Entry<String, String> e : Map.of("PM-A", "pm_a_scope", "PM-B", "pm_b_scope", "PM-C", "pm_c_scope").entrySet()) {
+            if (!body.containsKey(e.getValue())) continue;
+            String idsJson = toJsonArray(body.get(e.getValue()));
+            jdbc.update("DELETE FROM preventive_maintenance_plan_scopes WHERE preventive_maintenance_plan_id=? AND pm_type=?", planId, e.getKey());
+            jdbc.update("INSERT INTO preventive_maintenance_plan_scopes (preventive_maintenance_plan_id, pm_type, scope_ids, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())",
+                    planId, e.getKey(), idsJson);
+        }
+    }
+
+    private String toJsonArray(Object val) {
+        if (val instanceof String s) return s.startsWith("[") ? s : "[\"" + s.replace("\"", "") + "\"]";
+        if (val instanceof List<?> list) {
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) sb.append(",");
+                Object o = list.get(i);
+                if (o instanceof Number) sb.append(o);
+                else sb.append("\"").append(String.valueOf(o).replace("\"", "\\\"")).append("\"");
+            }
+            return sb.append("]").toString();
+        }
+        return "[]";
     }
 
     @GetMapping("/pm-parts-kit-masters")
@@ -831,22 +964,37 @@ public class AdminServiceMasterController {
     }
 
     @PostMapping("/pm-parts-kit-masters")
+    @Transactional
     public Map<String, Object> createPmPartsKit(@RequestBody Map<String, Object> body) {
         permissionService.require("PmPartsKitMaster-create");
         String level = reqStr(body, "service_level", "Service level is required.");
+        String model = reqStr(body, "model", "Model is required.");
         String letter = level.replaceAll("(?i)^PM[-\\s]?", "").replaceAll("[^A-Za-z0-9]", "").toUpperCase();
         if (letter.isEmpty()) letter = "X";
         String planCode = str(body.get("pm_plan"));
         if (planCode.isEmpty()) {
             planCode = numberSeriesService.nextSimpleCode("pm_parts_kit_masters", "pm_plan", "PPK-" + letter + "-", 3);
         }
+        if (body.get("items") instanceof List<?> itemList && !itemList.isEmpty()) {
+            for (Object o : itemList) {
+                if (!(o instanceof Map<?, ?> row)) continue;
+                String itemName = str(row.get("item_name"));
+                if (itemName.isEmpty()) continue;
+                jdbc.update(
+                        "INSERT INTO pm_parts_kit_masters (pm_plan, model, service_level, item_name, qty, uom, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
+                        planCode, model, level, itemName, dec(row.get("qty"), BigDecimal.ONE),
+                        str(row.get("uom")).isEmpty() ? "Nos" : str(row.get("uom"))
+                );
+            }
+            return Map.of("message", "PM parts kit created.", "pm_plan", planCode);
+        }
         jdbc.update(
                 "INSERT INTO pm_parts_kit_masters (pm_plan, model, service_level, item_name, qty, uom, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())",
-                planCode, reqStr(body, "model", "Model is required."), level,
+                planCode, model, level,
                 reqStr(body, "item_name", "Item name is required."), dec(body.get("qty"), BigDecimal.ONE),
                 str(body.getOrDefault("uom", "Nos"))
         );
-        return Map.of("message", "PM parts kit created.");
+        return Map.of("message", "PM parts kit created.", "pm_plan", planCode);
     }
 
     @PutMapping("/pm-parts-kit-masters/{id}")
@@ -883,31 +1031,46 @@ public class AdminServiceMasterController {
     }
 
     @GetMapping("/mechanic-pm-work-masters")
-    public Map<String, Object> listMechanicPmWork() {
+    public Map<String, Object> listMechanicPmWork(@RequestParam(required = false) String month,
+                                                  @RequestParam(required = false) String designation) {
         permissionService.require("MechanicPmWorkMaster-index");
-        List<Map<String, Object>> mechanics = jdbc.queryForList(
+        String targetMonth = (month == null || month.isBlank()) ? LocalDate.now().toString().substring(0, 7) : month;
+        StringBuilder sql = new StringBuilder(
                 "SELECT m.id, m.mechanic_id, m.name, m.designation, m.primary_skill, m.mobile, m.status, " +
-                        "(SELECT COUNT(*) FROM job_card_tasks_mechanism t WHERE t.lead_mechanic_id = m.id OR t.helper_mechanic_id = m.id) AS total_jc_tasks, " +
-                        "(SELECT COUNT(*) FROM machine_work_order_tasks mt WHERE mt.lead_mechanic_id = m.id OR mt.helper_mechanic_id = m.id) AS total_mwo_tasks " +
-                        "FROM mechanic_masters m ORDER BY m.name ASC"
+                        "(SELECT COUNT(DISTINCT DATE(COALESCE(t.ended_at, t.started_at, t.created_at))) FROM job_card_tasks_mechanism t JOIN job_cards jc ON jc.id=t.job_card_id WHERE (t.lead_mechanic_id=m.id OR t.helper_mechanic_id=m.id) AND DATE_FORMAT(COALESCE(t.ended_at, t.started_at, t.created_at),'%Y-%m')=? AND jc.level='PM-A') AS pma_days, " +
+                        "(SELECT COUNT(DISTINCT DATE(COALESCE(t.ended_at, t.started_at, t.created_at))) FROM job_card_tasks_mechanism t JOIN job_cards jc ON jc.id=t.job_card_id WHERE (t.lead_mechanic_id=m.id OR t.helper_mechanic_id=m.id) AND DATE_FORMAT(COALESCE(t.ended_at, t.started_at, t.created_at),'%Y-%m')=? AND jc.level='PM-B') AS pmb_days, " +
+                        "(SELECT COUNT(DISTINCT DATE(COALESCE(t.ended_at, t.started_at, t.created_at))) FROM job_card_tasks_mechanism t JOIN job_cards jc ON jc.id=t.job_card_id WHERE (t.lead_mechanic_id=m.id OR t.helper_mechanic_id=m.id) AND DATE_FORMAT(COALESCE(t.ended_at, t.started_at, t.created_at),'%Y-%m')=? AND jc.level='PM-C') AS pmc_days, " +
+                        "(SELECT COUNT(*) FROM job_card_tasks_mechanism t WHERE (t.lead_mechanic_id = m.id OR t.helper_mechanic_id = m.id) AND DATE_FORMAT(COALESCE(t.ended_at, t.started_at, t.created_at),'%Y-%m')=?) AS total_jc_tasks, " +
+                        "(SELECT COUNT(*) FROM machine_work_order_tasks mt WHERE (mt.lead_mechanic_id = m.id OR mt.helper_mechanic_id = m.id) AND DATE_FORMAT(COALESCE(mt.ended_at, mt.started_at, mt.created_at),'%Y-%m')=?) AS total_mwo_tasks " +
+                        "FROM mechanic_masters m WHERE 1=1"
         );
-        return Map.of("data", mechanics);
+        List<Object> params = new ArrayList<>(List.of(targetMonth, targetMonth, targetMonth, targetMonth, targetMonth));
+        if (designation != null && !designation.isBlank()) {
+            sql.append(" AND m.designation = ?");
+            params.add(designation);
+        }
+        sql.append(" ORDER BY m.name ASC");
+        return Map.of("data", jdbc.queryForList(sql.toString(), params.toArray()), "month", targetMonth);
     }
 
     @GetMapping("/mechanic-pm-work-masters/{id}/transactions")
-    public Map<String, Object> getMechanicPmWorkTransactions(@PathVariable Long id) {
+    public Map<String, Object> getMechanicPmWorkTransactions(@PathVariable Long id,
+                                                             @RequestParam(required = false) String month) {
         permissionService.require("MechanicPmWorkMaster-index");
+        String targetMonth = (month == null || month.isBlank()) ? LocalDate.now().toString().substring(0, 7) : month;
         List<Map<String, Object>> jcTasks = jdbc.queryForList(
                 "SELECT t.*, jc.job_card_no, jc.truck_no, jc.level FROM job_card_tasks_mechanism t " +
-                        "JOIN job_cards jc ON jc.id = t.job_card_id WHERE t.lead_mechanic_id = ? OR t.helper_mechanic_id = ? ORDER BY t.id DESC",
-                id, id
+                        "JOIN job_cards jc ON jc.id = t.job_card_id WHERE (t.lead_mechanic_id = ? OR t.helper_mechanic_id = ?) " +
+                        "AND DATE_FORMAT(COALESCE(t.ended_at, t.started_at, t.created_at),'%Y-%m')=? ORDER BY t.id DESC",
+                id, id, targetMonth
         );
         List<Map<String, Object>> mwoTasks = jdbc.queryForList(
                 "SELECT mt.*, mwo.mwo_no, mwo.asset_code, mwo.machine_tool FROM machine_work_order_tasks mt " +
-                        "JOIN machine_work_orders mwo ON mwo.id = mt.machine_work_order_id WHERE mt.lead_mechanic_id = ? OR mt.helper_mechanic_id = ? ORDER BY mt.id DESC",
-                id, id
+                        "JOIN machine_work_orders mwo ON mwo.id = mt.machine_work_order_id WHERE (mt.lead_mechanic_id = ? OR mt.helper_mechanic_id = ?) " +
+                        "AND DATE_FORMAT(COALESCE(mt.ended_at, mt.started_at, mt.created_at),'%Y-%m')=? ORDER BY mt.id DESC",
+                id, id, targetMonth
         );
-        return Map.of("jcTasks", jcTasks, "mwoTasks", mwoTasks);
+        return Map.of("jcTasks", jcTasks, "mwoTasks", mwoTasks, "month", targetMonth);
     }
 
     private String reqStr(Map<String, Object> body, String key, String msg) {
