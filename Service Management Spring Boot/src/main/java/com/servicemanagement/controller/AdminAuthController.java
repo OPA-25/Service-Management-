@@ -31,7 +31,7 @@ public class AdminAuthController {
     @GetMapping("/branding")
     public Map<String, Object> branding() {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, name, email, logo_path FROM company_settings ORDER BY id ASC LIMIT 1");
-        String name = "Service Management System";
+        String name = "Admin Portal";
         String logoPath = null;
         if (!rows.isEmpty()) {
             Object n = rows.get(0).get("name");
@@ -40,7 +40,8 @@ public class AdminAuthController {
             }
             Object lp = rows.get(0).get("logo_path");
             if (lp != null && !String.valueOf(lp).isBlank()) {
-                logoPath = "/" + String.valueOf(lp).replaceFirst("^/+", "");
+                String clean = String.valueOf(lp).replaceFirst("^/+", "");
+                logoPath = (clean.startsWith("uploads/") || clean.startsWith("storage/")) ? "/" + clean : "/uploads/" + clean;
             }
         }
         Map<String, Object> res = new LinkedHashMap<>();

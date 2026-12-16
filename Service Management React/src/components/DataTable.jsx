@@ -9,6 +9,8 @@ export default function DataTable({
   loading = false,
   initialPageSize = 10,
   rowClassName,
+  title,
+  subtitle,
 }) {
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(initialPageSize);
@@ -25,40 +27,53 @@ export default function DataTable({
     );
   }, [data, search, columns]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const effectiveSize = pageSize === -1 ? Math.max(1, filtered.length) : pageSize;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / effectiveSize));
   const safePage = Math.min(page, totalPages);
-  const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const pageRows = filtered.slice((safePage - 1) * effectiveSize, safePage * effectiveSize);
 
   return (
-    <div className="sm-card p-3">
-      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-        <div className="d-flex align-items-center gap-2">
-          <span className="small text-muted">Show</span>
+    <div className="modern-table-card">
+      {(title || subtitle) && (
+        <div className="modern-table-header">
+          <div>
+            {title && <h5 className="table-title">{title}</h5>}
+            {subtitle && <span className="table-subtitle">{subtitle}</span>}
+          </div>
+        </div>
+      )}
+
+      <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 px-3 py-2 border-bottom bg-white">
+        <div className="d-flex align-items-center gap-2 flex-wrap">
           <select
             className="form-select form-select-sm"
-            style={{ width: 75 }}
+            style={{ width: 'auto', fontSize: 12 }}
+            aria-label="Rows per page"
             value={pageSize}
             onChange={(e) => {
               setPageSize(Number(e.target.value));
               setPage(1);
             }}
           >
-            {[10, 25, 50, 100].map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
+            <option value={10}>Show 10 rows</option>
+            <option value={25}>Show 25 rows</option>
+            <option value={50}>Show 50 rows</option>
+            <option value={100}>Show 100 rows</option>
+            <option value={-1}>Show all rows</option>
           </select>
-          <span className="small text-muted">entries</span>
           {onExport && (
-            <button type="button" className="btn btn-sm btn-outline-success ms-2" onClick={onExport}>
-              <i className="bi bi-file-earmark-excel me-1" /> Export Excel
+            <button type="button" className="btn btn-sm btn-navy-outline" onClick={onExport}>
+              <i className="fa-solid fa-file-excel me-1 text-success" /> Export
             </button>
           )}
           {extraActions}
         </div>
-        <div style={{ minWidth: 240 }}>
+        <div className="d-flex align-items-center gap-2">
+          <label className="mb-0 small text-muted">Search:</label>
           <input
-            type="text"
+            type="search"
             className="form-control form-control-sm"
+            style={{ width: 230, fontSize: 12 }}
             placeholder={searchPlaceholder}
             value={search}
             onChange={(e) => {
@@ -70,10 +85,10 @@ export default function DataTable({
       </div>
 
       <div className="table-responsive">
-        <table className="table table-hover align-middle mb-0" style={{ fontSize: 13.5 }}>
-          <thead className="table-light">
+        <table className="table modern-data-table align-middle mb-0">
+          <thead>
             <tr>
-              <th style={{ width: 50 }}>#</th>
+              <th style={{ width: 52 }}>S. No</th>
               {columns.map((col, idx) => (
                 <th key={idx}>{col.header}</th>
               ))}
@@ -95,7 +110,7 @@ export default function DataTable({
             ) : (
               pageRows.map((row, rIdx) => (
                 <tr key={row.id ?? rIdx} className={rowClassName ? rowClassName(row) : ''}>
-                  <td className="text-muted">{(safePage - 1) * pageSize + rIdx + 1}</td>
+                  <td className="text-muted">{(safePage - 1) * effectiveSize + rIdx + 1}</td>
                   {columns.map((col, cIdx) => (
                     <td key={cIdx}>
                       {col.render
@@ -112,26 +127,29 @@ export default function DataTable({
         </table>
       </div>
 
-      <div className="d-flex flex-wrap justify-content-between align-items-center mt-3 small text-muted">
-        <div>
-          Showing {filtered.length === 0 ? 0 : (safePage - 1) * pageSize + 1} to{' '}
-          {Math.min(safePage * pageSize, filtered.length)} of {filtered.length} entries
+      <div className="modern-table-footer">
+        <div className="footer-text">
+          Showing {filtered.length === 0 ? 0 : (safePage - 1) * effectiveSize + 1} to{' '}
+          {Math.min(safePage * effectiveSize, filtered.length)} of {filtered.length} entries
         </div>
-        <div className="btn-group btn-group-sm">
+        <div className="d-flex align-items-center gap-1">
           <button
             type="button"
-            className="btn btn-outline-secondary"
+            className="btn btn-sm btn-navy-outline"
             disabled={safePage <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             Prev
           </button>
-          <span className="btn btn-outline-secondary disabled">
+          <span
+            className="btn btn-sm"
+            style={{ background: '#1a233a', color: '#fff', fontSize: 11.5, padding: '3px 9px' }}
+          >
             {safePage} / {totalPages}
           </span>
           <button
             type="button"
-            className="btn btn-outline-secondary"
+            className="btn btn-sm btn-navy-outline"
             disabled={safePage >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
           >

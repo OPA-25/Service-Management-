@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import api, { downloadBlob } from '../api/client';
 import DataTable from '../components/DataTable';
@@ -950,9 +951,19 @@ export function ItemMastersPage() {
   const [lookupModal, setLookupModal] = useState(null);
   const [lookupVal, setLookupVal] = useState({ value: '', gst_percentage: 18 });
 
+  const { id: routeItemId } = useParams();
   const load = () => api.get('/admin/item-masters').then((r) => setRows(r.data.data || []));
   const loadLookups = () => api.get('/admin/item-masters/lookups').then((r) => setLookups(r.data || {}));
   useEffect(() => { load(); loadLookups(); }, []);
+  useEffect(() => {
+    if (routeItemId) {
+      api.get(`/admin/item-masters/${routeItemId}`).then((r) => {
+        setEditing(r.data);
+        setForm({ ...emptyItem, ...Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, v ?? ''])) });
+        setOpen(true);
+      }).catch(() => {});
+    }
+  }, [routeItemId]);
 
   const recalcSale = (rate, margin) => (Number(rate || 0) * (1 + Number(margin || 0) / 100)).toFixed(2);
 

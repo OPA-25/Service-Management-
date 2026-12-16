@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
@@ -7,9 +7,15 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [email, setEmail] = useState('admin@gmail.com');
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(true);
   const [showPw, setShowPw] = useState(false);
+  const [capsOn, setCapsOn] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    document.title = `${branding.companyName && branding.companyName !== 'Admin Portal' ? branding.companyName + ' - ' : ''}Portal Login`;
+  }, [branding.companyName]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -19,7 +25,7 @@ export default function LoginPage() {
       await login(email, password);
       navigate('/dashboard');
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid credentials.');
+      setError(err.response?.data?.message || 'These credentials do not match our records.');
     } finally {
       setSubmitting(false);
     }
@@ -27,116 +33,110 @@ export default function LoginPage() {
 
   return (
     <div className="sm-login-bg">
-      <div className="sm-login-grid">
-        <div>
-          <div
-            className="d-inline-flex align-items-center gap-3 px-3 py-2 rounded-4 mb-4"
-            style={{ background: 'rgba(255,255,255,0.92)', color: '#0f172a' }}
-          >
-            {branding.logoUrl ? (
-              <img src={branding.logoUrl} alt={branding.companyName} style={{ height: 38 }} />
-            ) : (
-              <div
-                className="d-grid place-items-center rounded-3 text-white"
-                style={{ width: 42, height: 42, background: 'linear-gradient(135deg,#2563eb,#102d58)', display: 'grid', placeItems: 'center' }}
-              >
-                <i className="fa-solid fa-truck-fast fs-5" />
-              </div>
-            )}
-            <div className="fw-bold" style={{ fontFamily: 'Rajdhani, sans-serif', fontSize: 18, letterSpacing: 1 }}>
-              {branding.companyName}
-            </div>
-          </div>
-          <h1 className="display-5 fw-bold mb-3" style={{ fontFamily: 'Rajdhani, sans-serif' }}>
-            Fleet &amp; Workshop Service Management Portal
-          </h1>
-          <p className="text-secondary fs-6 mb-4" style={{ maxWidth: 520, color: '#94a3b8' }}>
-            Unified workshop operations for Preventive Maintenance scheduling, Job Cards, Machine Work Orders,
-            Procurement &amp; GRN, Inventory Ledger, and Financial Analytics.
-          </p>
-          <div className="d-flex flex-wrap gap-3">
-            {[
-              { icon: 'fa-solid fa-wrench', label: 'Job Cards & Timers' },
-              { icon: 'fa-solid fa-calendar-check', label: 'PM Scheduling' },
-              { icon: 'fa-solid fa-boxes-stacked', label: 'Live Inventory' },
-              { icon: 'fa-solid fa-chart-line', label: 'P&L Analytics' },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className="px-3 py-2 rounded-3 d-flex align-items-center gap-2"
-                style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', fontSize: 13 }}
-              >
-                <i className={`${item.icon} text-info`} />
-                <span>{item.label}</span>
-              </div>
-            ))}
-          </div>
+      {/* Top Company Brand Pill on pure white background — zero unwanted tagline */}
+      <div
+        className="d-inline-flex align-items-center gap-3 px-4 py-2 rounded-4 border mb-4"
+        style={{ background: '#ffffff', boxShadow: '0 6px 20px rgba(15, 23, 42, 0.06)' }}
+      >
+        <div
+          className="d-flex align-items-center justify-content-center rounded-3"
+          style={{
+            width: 42,
+            height: 42,
+            background: branding.logoUrl ? '#ffffff' : 'linear-gradient(135deg, #1a233a, #2563eb)',
+            border: branding.logoUrl ? '1px solid #e2e8f0' : 'none',
+            padding: 4,
+          }}
+        >
+          {branding.logoUrl ? (
+            <img src={branding.logoUrl} alt={branding.companyName} style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
+          ) : (
+            <i className="fa-solid fa-wrench text-white fs-5" />
+          )}
         </div>
+        <span className="fw-bold text-dark" style={{ fontSize: 17, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
+          {branding.companyName || 'Admin Portal'}
+        </span>
+      </div>
 
-        <div className="sm-login-card">
-          <h2 className="fw-bold mb-1" style={{ fontFamily: 'Rajdhani, sans-serif', fontSize: 30 }}>
-            Admin Portal Sign In
-          </h2>
-          <p className="small mb-4" style={{ color: '#8196b4' }}>
-            Enter your credentials to access the Service Management workspace.
-          </p>
+      {/* Login Card matching Laravel's Portal Access form on crisp white */}
+      <div className="sm-login-card">
+        <h2 className="fw-bold mb-1 text-dark" style={{ fontSize: 28, fontFamily: 'Rajdhani, Inter, sans-serif' }}>
+          Portal Access
+        </h2>
+        <p className="text-muted small mb-4">Sign in to the service portal</p>
 
-          {error && <div className="alert alert-danger py-2 small">{error}</div>}
+        {error && <div className="alert alert-danger py-2 small">{error}</div>}
 
-          <form onSubmit={handleSubmit}>
-            <div className="mb-3">
-              <label className="form-label small text-uppercase fw-semibold" style={{ color: '#94a3b8' }}>
-                Email Address
-              </label>
+        <form onSubmit={handleSubmit}>
+          <div className="mb-3">
+            <label className="form-label small text-uppercase fw-semibold text-secondary mb-1">
+              Email Address
+            </label>
+            <div className="position-relative">
+              <i className="bi bi-envelope position-absolute text-muted" style={{ left: 13, top: '50%', transform: 'translateY(-50%)', fontSize: 14 }} />
               <input
                 type="email"
                 className="sm-login-input"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@gmail.com"
+                placeholder="name@company.com"
+                autoComplete="email"
                 required
               />
             </div>
+          </div>
 
-            <div className="mb-4">
-              <label className="form-label small text-uppercase fw-semibold" style={{ color: '#94a3b8' }}>
-                Password
-              </label>
-              <div className="position-relative">
-                <input
-                  type={showPw ? 'text' : 'password'}
-                  className="sm-login-input pe-5"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  required
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm border-0 position-absolute top-50 end-0 translate-middle-y text-secondary me-1"
-                  onClick={() => setShowPw((s) => !s)}
-                >
-                  <i className={`bi ${showPw ? 'bi-eye-slash' : 'bi-eye'}`} />
-                </button>
-              </div>
+          <div className="mb-3">
+            <label className="form-label small text-uppercase fw-semibold text-secondary mb-1">
+              Password
+            </label>
+            <div className="position-relative">
+              <i className="bi bi-lock position-absolute text-muted" style={{ left: 13, top: '50%', transform: 'translateY(-50%)', fontSize: 14 }} />
+              <input
+                type={showPw ? 'text' : 'password'}
+                className="sm-login-input pe-5"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => setCapsOn(e.getModifierState && e.getModifierState('CapsLock'))}
+                onBlur={() => setCapsOn(false)}
+                placeholder="••••••••"
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                className="btn btn-sm border-0 position-absolute top-50 end-0 translate-middle-y text-secondary me-1"
+                onClick={() => setShowPw((s) => !s)}
+                aria-label="Show or hide password"
+              >
+                <i className={`bi ${showPw ? 'bi-eye-slash' : 'bi-eye'}`} />
+              </button>
             </div>
+            {capsOn && <div className="small text-warning mt-1 fw-semibold">Caps Lock is ON</div>}
+          </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="btn btn-primary w-100 py-2 fw-bold"
-              style={{
-                background: 'linear-gradient(90deg,#1a233a,#2563eb)',
-                border: 0,
-                fontFamily: 'Rajdhani, sans-serif',
-                fontSize: 18,
-                letterSpacing: 1.5,
-              }}
-            >
-              {submitting ? 'SIGNING IN...' : 'SIGN IN'}
-            </button>
-          </form>
-        </div>
+          <div className="d-flex justify-content-between align-items-center small text-muted mb-4">
+            <label className="form-check m-0 d-flex align-items-center gap-2" style={{ cursor: 'pointer' }}>
+              <input type="checkbox" className="form-check-input m-0" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              <span>Keep me logged in</span>
+            </label>
+            <span>Authorized Access</span>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="btn btn-navy w-100 py-2 fw-bold"
+            style={{ fontSize: '15px', letterSpacing: '1.2px', height: 44 }}
+          >
+            {submitting ? 'VERIFYING...' : 'LOGIN'}
+          </button>
+
+          <div className="text-center text-muted mt-3" style={{ fontSize: 11.5 }}>
+            Secured session &middot; &copy; {new Date().getFullYear()} {branding.companyName || 'Admin Portal'}
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -43,7 +43,7 @@ const MENU_GROUPS = [
     children: [
       { label: 'Purchase Orders', to: '/purchase-orders', perm: 'PurchaseOrder-index' },
       { label: 'Purchase Order Items', to: '/purchase-order-items', perm: 'PurchaseOrderItem-index' },
-      { label: 'Inward (GRN)', to: '/grn', perm: 'Grn-index' },
+      { label: 'Inward', to: '/grn', perm: 'Grn-index' },
       { label: 'Inward Items', to: '/inward-items', perm: 'InwardItem-index' },
       { label: 'Purchase Invoices', to: '/purchase-invoices', perm: 'PurchaseInvoice-index' },
       { label: 'Payment Register', to: '/payments', perm: 'PaymentRegister-index' },
@@ -68,13 +68,17 @@ const MENU_GROUPS = [
     label: 'Masters',
     icon: 'fa-solid fa-cubes',
     children: [
+      { heading: 'Vehicle Masters' },
       { label: 'Make Master', to: '/make-masters', perm: 'MakeMaster-index' },
       { label: 'Model Master', to: '/model-masters', perm: 'ModelMaster-index' },
+      { heading: 'Mechanic Masters' },
       { label: 'Mechanic Master', to: '/mechanic-masters', perm: 'MechanicMaster-index' },
       { label: 'Mechanic Skill Master', to: '/mechanic-skill-masters', perm: 'MechanicSkillMaster-index' },
+      { heading: 'Workshop & Machine Masters' },
       { label: 'Workshop Machine Master', to: '/workshop-machines', perm: 'WorkshopMachine-index' },
       { label: 'Machine Category', to: '/categories', perm: 'Category-index' },
       { label: 'Machine Store Location', to: '/store-locations', perm: 'StoreLocation-index' },
+      { heading: 'Service Masters' },
       { label: 'Labour Task Master', to: '/labour-task-masters', perm: 'LabourTaskMaster-index' },
       { label: 'Checklist Master', to: '/checklist-masters', perm: 'ChecklistMaster-index' },
       { label: 'Cost Master', to: '/cost-masters', perm: 'CostMaster-index' },
@@ -82,6 +86,7 @@ const MENU_GROUPS = [
       { label: 'PM Parts Kit Master', to: '/pm-parts-kit-masters', perm: 'PmPartsKitMaster-index' },
       { label: 'PM Plans', to: '/preventive-maintenance-plans', perm: 'PmLevelMaster-index' },
       { label: 'Mechanic PM Work Master', to: '/mechanic-pm-work-masters', perm: 'MechanicPmWorkMaster-index' },
+      { heading: 'Commercial Masters' },
       { label: 'Vendor Master', to: '/vendor-masters', perm: 'VendorMaster-index' },
       { label: 'Item Master', to: '/item-masters', perm: 'ItemMaster-index' },
     ],
@@ -132,19 +137,20 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [menuFilter, setMenuFilter] = useState('');
-  const [openGroups, setOpenGroups] = useState({ service: true, procurement: true, inventory: true });
+  const [openGroups, setOpenGroups] = useState({});
   const [globalQuery, setGlobalQuery] = useState('');
   const [searchResults, setSearchResults] = useState(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
+  useEffect(() => {
+    document.title = `${title} - ${branding.companyName || 'Admin Portal'}`;
+  }, [title, branding.companyName]);
+
   const initials = useMemo(() => {
     const name = user?.name || 'Admin';
-    return name
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() || '')
-      .join('');
+    return name.split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() || '').join('');
   }, [user]);
 
   const handleGlobalSearch = async (val) => {
@@ -161,9 +167,7 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
     }
   };
 
-  const toggleGroup = (key) => {
-    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  const toggleGroup = (key) => setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const filteredMenu = useMemo(() => {
     const q = menuFilter.trim().toLowerCase();
@@ -173,26 +177,41 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
         if (q && !g.label.toLowerCase().includes(q)) return null;
         return g;
       }
-      const visibleChildren = (g.children || []).filter(
-        (c) => can(c.perm) && (!q || c.label.toLowerCase().includes(q) || g.label.toLowerCase().includes(q))
+      const rawChildren = g.children || [];
+      if (!q) {
+        const visibleItems = rawChildren.filter((c) => !c.heading ? can(c.perm) : true);
+        if (!visibleItems.some((c) => !c.heading)) return null;
+        // Strip empty headings
+        const cleaned = visibleItems.filter((item, idx) => {
+          if (!item.heading) return true;
+          const next = visibleItems[idx + 1];
+          return next && !next.heading;
+        });
+        return { ...g, children: cleaned };
+      }
+      const matched = rawChildren.filter(
+        (c) => !c.heading && can(c.perm) && (c.label.toLowerCase().includes(q) || g.label.toLowerCase().includes(q))
       );
-      if (visibleChildren.length === 0) return null;
-      return { ...g, children: visibleChildren };
+      if (matched.length === 0) return null;
+      return { ...g, children: matched };
     }).filter(Boolean);
   }, [menuFilter, can]);
 
   return (
     <div>
-      {/* Header */}
-      <header className="sm-header">
+      {/* Header matching Laravel header.blade.php */}
+      <header className={`sm-header ${sidebarCollapsed ? 'expanded' : ''}`}>
         <div className="d-flex align-items-center gap-3">
           <button
             className="sm-toggle-btn"
             type="button"
-            onClick={() => setSidebarCollapsed((s) => !s)}
-            aria-label="Toggle sidebar"
+            onClick={() => {
+              if (window.innerWidth < 1200) setMobileOpen((m) => !m);
+              else setSidebarCollapsed((s) => !s);
+            }}
+            aria-label="Toggle navigation"
           >
-            <i className="bi bi-list fs-5" />
+            <i className="bi bi-list" />
           </button>
           <div className="sm-breadcrumbs d-none d-sm-flex">
             <span className="sm-bc-category">{category} /</span>
@@ -248,19 +267,20 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
           <div className="position-relative">
             <button
               type="button"
-              className="btn btn-light border rounded-pill d-flex align-items-center gap-2 py-1 px-2"
+              className="admin-profile-pill"
               onClick={() => setProfileOpen((p) => !p)}
             >
               <span className="sm-avatar-circle">{initials}</span>
-              <span className="d-none d-md-inline fw-semibold small text-dark">{user?.name}</span>
-              <i className="bi bi-chevron-down small text-muted" />
+              <span className="d-none d-md-inline fw-semibold" style={{ fontSize: 13.5, color: '#1e293b' }}>
+                {user?.name}
+              </span>
             </button>
             {profileOpen && (
               <div
                 className="dropdown-menu show shadow border-0 end-0 mt-2"
-                style={{ minWidth: 220, right: 0, left: 'auto' }}
+                style={{ minWidth: 230, right: 0, left: 'auto', borderRadius: 10, padding: '8px 0' }}
               >
-                <div className="px-3 py-2 border-bottom">
+                <div className="px-3 py-2 border-bottom text-center">
                   <div className="fw-bold small text-dark">{user?.name}</div>
                   <div className="text-muted" style={{ fontSize: 12 }}>{user?.email}</div>
                 </div>
@@ -269,8 +289,9 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
                   className="dropdown-item py-2 d-flex align-items-center gap-2"
                   onClick={() => setProfileOpen(false)}
                 >
-                  <i className="bi bi-gear" /> Company Settings
+                  <i className="bi bi-gear" /> Settings
                 </Link>
+                <div className="dropdown-divider my-1" />
                 <button
                   type="button"
                   className="dropdown-item py-2 text-danger d-flex align-items-center gap-2"
@@ -287,21 +308,19 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
         </div>
       </header>
 
-      {/* Sidebar */}
-      <aside className={`sm-sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
+      {/* Sidebar matching Laravel #161e31 full-height rail */}
+      <aside className={`sm-sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="sm-brand-box">
-          <div
-            className="d-flex align-items-center justify-content-center bg-white rounded-3 flex-shrink-0"
-            style={{ width: 38, height: 38, padding: 3 }}
-          >
-            {branding.logoUrl ? (
-              <img src={branding.logoUrl} alt={branding.companyName} style={{ maxWidth: '100%', maxHeight: '100%' }} />
-            ) : (
-              <i className="fa-solid fa-wrench text-primary fs-5" />
-            )}
-          </div>
+          {branding.logoUrl && (
+            <div
+              className="d-flex align-items-center justify-content-center bg-white rounded-3 flex-shrink-0"
+              style={{ width: 38, height: 38, padding: 3, boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}
+            >
+              <img src={branding.logoUrl} alt={branding.companyName} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+            </div>
+          )}
           <div className="overflow-hidden">
-            <div className="sm-brand-title text-truncate">{branding.companyName}</div>
+            <div className="sm-brand-title text-truncate">{branding.companyName || 'Admin Portal'}</div>
             <div className="sm-brand-subtitle">Admin Portal</div>
           </div>
         </div>
@@ -309,8 +328,8 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
         <div className="sm-sidebar-search">
           <div className="position-relative">
             <i
-              className="bi bi-search position-absolute text-light"
-              style={{ left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 12, opacity: 0.7 }}
+              className="bi bi-search position-absolute"
+              style={{ left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 11, color: '#94a3b8', opacity: 0.75 }}
             />
             <input
               type="text"
@@ -318,66 +337,87 @@ export default function Layout({ title = 'Dashboard', category = 'Admin Portal',
               value={menuFilter}
               onChange={(e) => setMenuFilter(e.target.value)}
             />
+            {menuFilter && (
+              <button
+                type="button"
+                className="btn btn-sm p-0 border-0 position-absolute"
+                style={{ right: 8, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', fontSize: 15, lineHeight: 1 }}
+                onClick={() => setMenuFilter('')}
+              >
+                &times;
+              </button>
+            )}
           </div>
         </div>
 
         <div className="sm-sidebar-scroll">
-          {filteredMenu.map((g) => {
-            if (g.to) {
-              const active = location.pathname === g.to;
+          {filteredMenu.length === 0 ? (
+            <div className="p-3 text-center text-secondary small">No menu items match</div>
+          ) : (
+            filteredMenu.map((g) => {
+              if (g.to) {
+                const active = location.pathname === g.to;
+                return (
+                  <Link
+                    key={g.key}
+                    to={g.to}
+                    onClick={() => setMobileOpen(false)}
+                    className={`sm-nav-group-btn mb-1 ${active ? 'active' : ''}`}
+                  >
+                    <i className={g.icon} style={{ width: 20, textAlign: 'center' }} />
+                    <span>{g.label}</span>
+                  </Link>
+                );
+              }
+              const hasActiveChild = g.children.some((c) => c.to && (location.pathname === c.to || location.pathname.startsWith(c.to + '/')));
+              const isOpen = menuFilter.trim().length > 0 || (openGroups[g.key] ?? hasActiveChild);
               return (
-                <Link
-                  key={g.key}
-                  to={g.to}
-                  className={`sm-nav-group-btn text-decoration-none mb-1 ${active ? 'active' : ''}`}
-                >
-                  <i className={g.icon} style={{ width: 18 }} />
-                  <span>{g.label}</span>
-                </Link>
+                <div key={g.key} className="mb-1">
+                  <button
+                    type="button"
+                    className={`sm-nav-group-btn ${hasActiveChild ? 'active' : ''}`}
+                    onClick={() => toggleGroup(g.key)}
+                  >
+                    <i className={g.icon} style={{ width: 20, textAlign: 'center' }} />
+                    <span className="flex-grow-1">{g.label}</span>
+                    <i className={`bi ${isOpen ? 'bi-chevron-up' : 'bi-chevron-down'}`} style={{ fontSize: 11 }} />
+                  </button>
+                  {isOpen && (
+                    <ul className="sm-nav-sublist">
+                      {g.children.map((c, idx) =>
+                        c.heading ? (
+                          <li key={`hd-${idx}`} className="sm-nav-heading">{c.heading}</li>
+                        ) : (
+                          (() => {
+                            const active = location.pathname === c.to || (c.to !== '/dashboard' && location.pathname.startsWith(c.to + '/'));
+                            return (
+                              <li key={c.to}>
+                                <Link
+                                  to={c.to}
+                                  onClick={() => setMobileOpen(false)}
+                                  className={`sm-nav-sublink ${active ? 'active' : ''}`}
+                                >
+                                  <i className={`bi ${active ? 'bi-circle-fill' : 'bi-circle'}`} style={{ fontSize: 6.5 }} />
+                                  <span>{c.label}</span>
+                                </Link>
+                              </li>
+                            );
+                          })()
+                        )
+                      )}
+                    </ul>
+                  )}
+                </div>
               );
-            }
-            const hasActiveChild = g.children.some((c) => location.pathname.startsWith(c.to));
-            const isOpen = menuFilter.trim().length > 0 || openGroups[g.key] || hasActiveChild;
-            return (
-              <div key={g.key} className="mb-1">
-                <button
-                  type="button"
-                  className={`sm-nav-group-btn ${hasActiveChild ? 'active' : ''}`}
-                  onClick={() => toggleGroup(g.key)}
-                >
-                  <i className={g.icon} style={{ width: 18 }} />
-                  <span className="flex-grow-1">{g.label}</span>
-                  <i className={`bi ${isOpen ? 'bi-chevron-up' : 'bi-chevron-down'}`} style={{ fontSize: 11 }} />
-                </button>
-                {isOpen && (
-                  <ul className="sm-nav-sublist">
-                    {g.children.map((c) => {
-                      const active = location.pathname === c.to || (c.to !== '/dashboard' && location.pathname.startsWith(c.to + '/'));
-                      return (
-                        <li key={c.to}>
-                          <Link to={c.to} className={`sm-nav-sublink ${active ? 'active' : ''}`}>
-                            <i className={`bi ${active ? 'bi-circle-fill' : 'bi-circle'}`} style={{ fontSize: 7 }} />
-                            <span>{c.label}</span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+            })
+          )}
         </div>
       </aside>
 
-      {/* Main Content */}
+      {/* Main Content — Pure white background matching Laravel + user requirement */}
       <main className={`sm-main ${sidebarCollapsed ? 'expanded' : ''}`}>
         {children}
       </main>
-
-      <footer className={`sm-footer ${sidebarCollapsed ? 'expanded' : ''}`}>
-        <strong>{branding.companyName}</strong> &mdash; Fleet &amp; Workshop Service Management Portal
-      </footer>
     </div>
   );
 }

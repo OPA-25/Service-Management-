@@ -1,9 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import api, { downloadBlob } from '../api/client';
 import DataTable from '../components/DataTable';
 import Layout from '../components/Layout';
 import Modal from '../components/Modal';
+
+const docUrl = (p) => {
+  if (!p) return '#';
+  const clean = String(p).replace(/^\/+/, '');
+  return clean.startsWith('uploads/') || clean.startsWith('storage/') ? `/${clean}` : `/uploads/${clean}`;
+};
 
 const emptyVehicle = (isNonConnected = false) => ({
   make: '', vehicle_model: '', branch: '', vin_no: '', reg_no: '', odometer_reading: '0',
@@ -49,10 +56,18 @@ export function VehicleMasterBasePage({ isNonConnected = false }) {
     });
   };
 
+  const { id: routeId } = useParams();
+
   useEffect(() => {
     load();
     api.get('/admin/vehicles/filter-options').then((r) => setOpts(r.data || {}));
   }, [endpoint]);
+
+  useEffect(() => {
+    if (!isNonConnected && routeId) {
+      api.get(`/admin/vehicles/${routeId}`).then((r) => setViewItem(r.data)).catch(() => {});
+    }
+  }, [routeId, isNonConnected]);
 
   const loadCitiesForState = (stateName) => {
     api.get(`/admin/vehicles/geo/cities${stateName ? `?state=${encodeURIComponent(stateName)}` : ''}`)
@@ -403,7 +418,7 @@ export function VehicleMasterBasePage({ isNonConnected = false }) {
                     <tbody>
                       {(viewItem.documents || []).map((d) => (
                         <tr key={d.id}>
-                          <td><a href={`/uploads/${d.file_path}`} target="_blank" rel="noreferrer">{d.original_name || d.file_path}</a></td>
+                          <td><a href={docUrl(d.file_path)} target="_blank" rel="noreferrer">{d.original_name || d.file_path}</a></td>
                           <td>{d.remark || '-'}</td>
                           <td>{d.created_at}</td>
                           <td><button type="button" className="btn btn-xs btn-outline-danger" onClick={() => removeDoc(viewItem.id, d.id)}>Delete</button></td>

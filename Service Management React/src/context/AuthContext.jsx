@@ -5,7 +5,7 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [branding, setBranding] = useState({ companyName: 'Service Management System', logoUrl: null });
+  const [branding, setBranding] = useState({ companyName: 'Admin Portal', logoUrl: null });
   const [loading, setLoading] = useState(true);
 
   const loadSession = async () => {
@@ -55,7 +55,7 @@ export function AuthProvider({ children }) {
     setUser(null);
   };
 
-  const isAdmin = Boolean(user?.roles?.includes('Admin'));
+  const isAdmin = Boolean(user?.roles?.some((r) => ['Admin', 'Super Admin'].includes(r)));
 
   const can = (permission) => {
     if (!user) return false;
